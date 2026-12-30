@@ -49,6 +49,33 @@ flutter analyze              # 静态检查
 dart run tool/e2e_check.dart # 真实源数据层端到端自检（分类/聚合/搜索/详情/m3u8 探测）
 ```
 
+## 发布（一键脚本）
+
+仓库提供 `scripts/release.sh`，一条命令完成：质量门禁（`flutter analyze` + `flutter test`）→ release 构建 → DMG 打包 → 安装到 `/Applications/tvbox.app` → 版本/CHANGELOG 提交 → 附注 tag `vX.Y.Z` → 推送远程 → GitHub Release（上传 DMG + SHA256）。
+
+```bash
+# 首次发布：当前 1.0.0+1 打为 v1.0.0（构建号 +1），全自动
+./scripts/release.sh --current -y
+
+# 后续发布：自动 bump 版本号并发布
+./scripts/release.sh --patch -y    # 1.0.1 / 1.1.0 / 2.0.0
+./scripts/release.sh --minor -y
+./scripts/release.sh --major -y
+./scripts/release.sh 1.2.0 -y      # 显式版本
+
+# 只看计划，不改任何东西
+./scripts/release.sh --patch --dry-run
+```
+
+常用开关：`--skip-tests`（跳过 analyze/test）、`--no-deploy`（不装到 /Applications）、`--no-push`（不推送）、`--no-release`（不建 GitHub Release）、`--no-changelog`（不改 CHANGELOG.md）、`--dirty`（允许脏工作区并自动提交）。
+
+行为约定：
+- **版本号**：`pubspec.yaml` 的 `X.Y.Z+N` 为唯一来源，构建号自动 +1；构建失败会自动回滚 `pubspec.yaml`，不产生提交与 tag。
+- **DMG**：`build/dist/tvbox-macos-vX.Y.Z.dmg` + `.sha256`（`create-dmg` 失败自动回退 `hdiutil`）。
+- **推送**：HTTPS 直连失败时依次尝试 `~/.proxy_profile`、本机代理端口（7897/7890/6160/10808/1080）、SSH；不改写 origin 配置。推送全失败时保留本地提交与 tag 并打印手工命令。
+- **签名**：当前为 ad-hoc 签名（DMG 在其他 Mac 首次打开需「右键 → 打开」）；后续升级 Developer ID + 公证时只需替换签名步骤。
+- **重复发布**：本地或远程已存在同名 tag 时 preflight 拒绝执行。
+
 ## 视频源说明
 
 - 默认源清单来源于仓库内文档 `dongguaTV-视频源清单.md`（原始来源：<https://github.com/Minerchu/dongguaTV/blob/main/sources.json>）。
