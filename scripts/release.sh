@@ -230,14 +230,19 @@ trap cleanup EXIT
 
 # https://github.com/Owner/Repo → ssh://git@github.com/Owner/Repo.git
 ssh_url_from_origin() {
-  local url
+  local url owner repo
   url="$(git remote get-url origin 2>/dev/null || true)"
-  if [[ "${url}" =~ ^https?://github\.com/([^/]+)/([^/]+?)(\.git)?$ ]]; then
-    echo "ssh://git@github.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}.git"
+  # 注意：bash 的 ERE 不支持非贪婪量词，这里先整体捕获再去掉 .git 后缀
+  if [[ "${url}" =~ ^https?://github\.com/([^/]+)/([^/]+)$ ]]; then
+    owner="${BASH_REMATCH[1]}"
+    repo="${BASH_REMATCH[2]%.git}"
+    echo "ssh://git@github.com/${owner}/${repo}.git"
     return 0
   fi
-  if [[ "${url}" =~ ^git@github\.com:([^/]+)/([^/]+?)(\.git)?$ ]]; then
-    echo "ssh://git@github.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}.git"
+  if [[ "${url}" =~ ^git@github\.com:([^/]+)/([^/]+)$ ]]; then
+    owner="${BASH_REMATCH[1]}"
+    repo="${BASH_REMATCH[2]%.git}"
+    echo "ssh://git@github.com/${owner}/${repo}.git"
     return 0
   fi
   echo ""
@@ -411,15 +416,17 @@ package_dmg() {
   local app="${PROJECT_ROOT}/build/macos/Build/Products/Release/${APP_NAME}.app"
   local dmg="${DIST_DIR}/tvbox-macos-${TAG_NAME}.dmg"
   local staging="${PROJECT_ROOT}/build/dmg_staging"
+  local app_link="/Applications"
   mkdir -p "${DIST_DIR}"
   rm -rf "${staging}" "${dmg}" "${dmg}.sha256"
   mkdir -p "${staging}"
   ditto "${app}" "${staging}/${APP_NAME}.app"
-  ln -s /Applications "${staging}/Applications"
 
   local made=false
   if command -v create-dmg >/dev/null 2>&1; then
     info "尝试 create-dmg（60s 超时）..."
+    # 注意：staging 里不要预先放 Applications 软链——create-dmg 的
+    # --app-drop-link 会自己在挂载卷里创建它，预放会导致 "File exists" 失败。
     if timeout 60 create-dmg \
         --volname "冬瓜TV ${TARGET_VERSION}" \
         --window-pos 200 120 --window-size 660 420 \
@@ -433,12 +440,20 @@ package_dmg() {
     else
       warn "create-dmg 失败/超时，回退 hdiutil"
       tail -n 5 /tmp/tvbox_release_dmg.log 2>/dev/null | sed 's/^/    /' || true
-      rm -f "${dmg}"
+      rm -f "${dmg}" "${DIST_DIR}"/rw.*."$(basename "${dmg}")" 2>/dev/null || true
+      # create-dmg 失败时可能遗留挂载卷，尽量卸载
+      local vol
+      for vol in /Volumes/dmg.*; do
+        if [[ -d "${vol}" && -f "${vol}/${APP_NAME}.app/Contents/Info.plist" ]]; then
+          hdiutil detach "${vol}" >/dev/null 2>&1 || true
+        fi
+      done
     fi
   fi
 
   if [[ "${made}" == false ]]; then
     info "hdiutil create -srcfolder ..."
+    ln -s "${app_link}" "${staging}/Applications"
     hdiutil create -srcfolder "${staging}" -volname "冬瓜TV ${TARGET_VERSION}" \
       -format UDZO -ov "${dmg}" > /tmp/tvbox_release_hdiutil.log 2>&1 \
       || { tail -n 20 /tmp/tvbox_release_hdiutil.log >&2; die package "DMG 创建失败"; }
@@ -774,4 +789,7 @@ main() {
   summary
 }
 
-main "$@"
+# 允许被 source 做单测（BASH_SOURCE[0] != $0 时不执行 main）
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
