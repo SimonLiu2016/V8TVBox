@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-31
+goal: 一条命令完成 macOS release 构建、/Applications 部署、DMG 打包、版本 bump、git tag 与
+  push、GitHub Release 上传
