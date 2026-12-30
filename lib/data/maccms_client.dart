@@ -104,12 +104,13 @@ class MaccmsClient {
   /// 获取分页列表。
   ///
   /// [categoryId] 对应 Maccms 的 `t=` 参数（分类 type_id）。
+  /// 使用 `ac=videolist` 以获取完整海报（`vod_pic`）与年份/地区/评分元数据。
   Future<SourceListResult> getList(
     Source source, {
     int page = 1,
     int? categoryId,
   }) async {
-    final query = <String, String>{'ac': 'list', 'pg': '$page'};
+    final query = <String, String>{'ac': 'videolist', 'pg': '$page'};
     if (categoryId != null && categoryId > 0) {
       query['t'] = '$categoryId';
     }

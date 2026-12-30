@@ -1,14 +1,17 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/maccms_client.dart';
 import '../../models/models.dart';
+import '../../services/player_window_service.dart';
+import '../../services/window_service.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
-import '../player/player_page.dart';
+import '../widgets/poster_image.dart';
 
-/// 沉浸式详情页：背景海报 + 元数据 + 线路/选集 + 播放。
+/// 独立沉浸式详情页：无标题栏顶栏 + 电影感背景海报 + 完整元数据 + 内联线路/选集网格。
 class DetailPage extends StatefulWidget {
   final VideoItem item;
 
@@ -36,7 +39,6 @@ class _DetailPageState extends State<DetailPage> {
       _error = null;
     });
     final state = context.read<AppState>();
-    // 用条目来源优先，其次第一个启用源
     var src = state.sources
         .where((s) => s.id == widget.item.sourceId)
         .cast<Source?>()
@@ -56,11 +58,14 @@ class _DetailPageState extends State<DetailPage> {
         playFrom: raw.playFrom,
         playNote: raw.playNote,
       );
+      if (!mounted) return;
       setState(() {
         _detail = raw.copyWith(playSources: sources);
+        _sourceIdx = 0;
         _loading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _loading = false;
         _error = e.toString();
@@ -70,37 +75,91 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
     final item = widget.item;
+    final posterUrl = (_detail != null && _detail!.poster.isNotEmpty)
+        ? _detail!.poster
+        : item.poster;
+    final leftInset = Platform.isMacOS ? 80.0 : 16.0;
 
     return Scaffold(
       backgroundColor: TVBoxColors.background,
       body: Stack(
         children: [
-          // 背景海报
-          if (_detail != null)
-            Positioned.fill(
-              child: CachedNetworkImage(
-                imageUrl: _detail!.poster.isNotEmpty
-                    ? _detail!.poster
-                    : item.poster,
-                fit: BoxFit.cover,
-                errorWidget: (_, __, ___) =>
-                    Container(color: TVBoxColors.surface),
-              ),
-            ),
-          // 背景模糊层
-          Container(color: TVBoxColors.background.withValues(alpha: 0.75)),
-          SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          // 顶部沉浸式背景海报
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 460,
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                // 顶部返回
-                IconButton(
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: () => Navigator.pop(context),
+                V8PosterImage(
+                  imageUrl: posterUrl,
+                  fit: BoxFit.cover,
+                  alignment: const Alignment(0, -0.25),
+                  showFallbackIcon: false,
                 ),
-                Expanded(child: _content(state)),
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.55, 1.0],
+                      colors: [
+                        TVBoxColors.background.withValues(alpha: 0.55),
+                        TVBoxColors.background.withValues(alpha: 0.78),
+                        TVBoxColors.background,
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // 正文内容
+          Positioned.fill(
+            child: Column(
+              children: [
+                // 无标题栏顶栏（含红黄绿交通灯安全区 + 窗口拖拽）
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onPanStart: (_) => WindowService.startDrag(),
+                  onDoubleTap: WindowService.toggleZoom,
+                  child: Container(
+                    height: 60,
+                    padding: EdgeInsets.only(left: leftInset, right: 24),
+                    child: Row(
+                      children: [
+                        TextButton.icon(
+                          icon: const Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            size: 16,
+                            color: Colors.white,
+                          ),
+                          label: const Text(
+                            '返回',
+                            style: TextStyle(color: Colors.white, fontSize: 14),
+                          ),
+                          style: TextButton.styleFrom(
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.1,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                          ),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(child: _content(posterUrl)),
               ],
             ),
           ),
@@ -109,9 +168,11 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _content(AppState state) {
+  Widget _content(String posterUrl) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(color: TVBoxColors.accent),
+      );
     }
     if (_error != null) {
       return Center(
@@ -129,96 +190,218 @@ class _DetailPageState extends State<DetailPage> {
       );
     }
     final d = _detail!;
+    final hasSources = d.playSources.isNotEmpty;
+    final activeSource = hasSources
+        ? d.playSources[_sourceIdx.clamp(0, d.playSources.length - 1)]
+        : null;
+
     return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      padding: const EdgeInsets.fromLTRB(40, 16, 40, 48),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            d.title,
-            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-          ),
-          if (d.subTitle.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                d.subTitle,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: TVBoxColors.textSecondary,
-                ),
-              ),
-            ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            children: [
-              _meta(d.year),
-              _meta(d.area),
-              _meta(d.lang),
-              _meta(d.typeName),
-              if (d.rating.isNotEmpty && d.rating != '0.0')
-                _meta('★ ${d.rating}'),
-              _meta(d.remarks),
-            ],
-          ),
-          const SizedBox(height: 16),
+          // 头部：海报 + 核心元数据 + 播放操作
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              FilledButton.icon(
-                icon: const Icon(Icons.play_arrow),
-                label: const Text('立即播放'),
-                onPressed: _playFirst,
-              ),
-              const SizedBox(width: 12),
-              if (d.playSources.isNotEmpty)
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.playlist_play),
-                  label: Text('选集 · ${d.playSources.length} 线路'),
-                  onPressed: () {
-                    _showEpisodes(d);
-                  },
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 196,
+                  height: 290,
+                  child: V8PosterImage(imageUrl: posterUrl),
                 ),
+              ),
+              const SizedBox(width: 32),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      d.title,
+                      style: const TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w800,
+                        height: 1.15,
+                      ),
+                    ),
+                    if (d.subTitle.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          d.subTitle,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            color: TVBoxColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (d.rating.isNotEmpty && d.rating != '0.0')
+                          _meta('★ ${d.rating}', highlight: true),
+                        _meta(d.year),
+                        _meta(d.area),
+                        _meta(d.lang),
+                        _meta(d.typeName),
+                        _meta(d.remarks),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        FilledButton.icon(
+                          icon: const Icon(Icons.play_arrow_rounded, size: 24),
+                          label: const Text(
+                            '立即播放',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.black,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 28,
+                              vertical: 14,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                          onPressed: _playFirst,
+                        ),
+                        const SizedBox(width: 12),
+                        if (hasSources)
+                          Text(
+                            '共 ${d.playSources.length} 条线路 · 独立窗口播放',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: TVBoxColors.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    if (d.blurb.isNotEmpty) ...[
+                      Text(
+                        d.blurb,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          height: 1.6,
+                          color: TVBoxColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    if (d.director.isNotEmpty) _info('导演', d.director),
+                    if (d.actor.isNotEmpty) _info('主演', d.actor),
+                  ],
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 16),
-          if (d.blurb.isNotEmpty) ...[
-            const Text(
-              '简介',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          // 内联线路与选集网格
+          if (hasSources && activeSource != null) ...[
+            const SizedBox(height: 36),
+            const Divider(color: TVBoxColors.divider),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                const Text(
+                  '选集播放',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: List.generate(d.playSources.length, (i) {
+                        final active = i == _sourceIdx;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(d.playSources[i].name),
+                            selected: active,
+                            selectedColor: TVBoxColors.accent,
+                            labelStyle: TextStyle(
+                              color: active
+                                  ? Colors.white
+                                  : TVBoxColors.textSecondary,
+                              fontWeight: active
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
+                            ),
+                            onSelected: (_) => setState(() => _sourceIdx = i),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              d.blurb,
-              style: const TextStyle(
-                fontSize: 13,
-                color: TVBoxColors.textSecondary,
-              ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: List.generate(activeSource.episodes.length, (i) {
+                final ep = activeSource.episodes[i];
+                return SizedBox(
+                  width: 112,
+                  height: 40,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: TVBoxColors.surface,
+                      side: const BorderSide(color: TVBoxColors.divider),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    onPressed: () => _openPlayer(d, activeSource, ep),
+                    child: Text(
+                      ep.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                );
+              }),
             ),
-            const SizedBox(height: 12),
           ],
-          if (d.actor.isNotEmpty) _info('主演', d.actor),
-          if (d.director.isNotEmpty) _info('导演', d.director),
         ],
       ),
     );
   }
 
-  Widget _meta(String text) {
+  Widget _meta(String text, {bool highlight = false}) {
     if (text.isEmpty) return const SizedBox.shrink();
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: TVBoxColors.surfaceHigh,
+        color: highlight
+            ? TVBoxColors.accent.withValues(alpha: 0.85)
+            : TVBoxColors.surfaceHigh,
         borderRadius: BorderRadius.circular(4),
       ),
-      child: Text(text, style: const TextStyle(fontSize: 12)),
+      child: Text(
+        text,
+        style: const TextStyle(fontSize: 12, color: Colors.white),
+      ),
     );
   }
 
   Widget _info(String label, String value) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 6),
       child: RichText(
         text: TextSpan(
           children: [
@@ -229,7 +412,10 @@ class _DetailPageState extends State<DetailPage> {
                 fontSize: 13,
               ),
             ),
-            TextSpan(text: value, style: const TextStyle(fontSize: 13)),
+            TextSpan(
+              text: value,
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+            ),
           ],
         ),
       ),
@@ -244,91 +430,20 @@ class _DetailPageState extends State<DetailPage> {
       ).showSnackBar(const SnackBar(content: Text('该视频暂无可用播放源')));
       return;
     }
-    _openPlayer(d, d.playSources[0], d.playSources[0].episodes.first);
-  }
-
-  void _showEpisodes(VideoDetail d) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: TVBoxColors.surface,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SizedBox(
-          height: 400,
-          child: Column(
-            children: [
-              // 线路选择
-              SizedBox(
-                height: 48,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  itemCount: d.playSources.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final active = i == _sourceIdx;
-                    return ChoiceChip(
-                      label: Text(d.playSources[i].name),
-                      selected: active,
-                      onSelected: (_) {
-                        setSheetState(() => _sourceIdx = i);
-                      },
-                    );
-                  },
-                ),
-              ),
-              const Divider(),
-              // 选集
-              Expanded(
-                child: GridView.builder(
-                  padding: const EdgeInsets.all(12),
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 100,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    childAspectRatio: 2,
-                  ),
-                  itemCount: d.playSources[_sourceIdx].episodes.length,
-                  itemBuilder: (_, i) {
-                    final ep = d.playSources[_sourceIdx].episodes[i];
-                    return OutlinedButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _openPlayer(d, d.playSources[_sourceIdx], ep);
-                      },
-                      child: Text(
-                        ep.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    final src = d.playSources[_sourceIdx.clamp(0, d.playSources.length - 1)];
+    if (src.episodes.isEmpty) return;
+    _openPlayer(d, src, src.episodes.first);
   }
 
   void _openPlayer(VideoDetail d, PlaySource src, Episode ep) {
-    final appState = context.read<AppState>();
-    final source = appState.sources
-        .where((s) => s.id == (d.sourceId.isNotEmpty ? d.sourceId : ''))
-        .firstOrNull;
     final srcIdx = d.playSources.indexOf(src);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => PlayerPage(
-          detail: d,
-          source: src,
-          episode: ep,
-          src: source,
-          allSources: d.playSources,
-          initialSourceIndex: srcIdx < 0 ? 0 : srcIdx,
-        ),
-      ),
+    PlayerWindowService.open(
+      context: context,
+      detail: d,
+      source: src,
+      episode: ep,
+      allSources: d.playSources,
+      initialSourceIndex: srcIdx < 0 ? 0 : srcIdx,
     );
   }
 }

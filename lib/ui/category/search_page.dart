@@ -6,7 +6,7 @@ import '../../theme/app_theme.dart';
 import '../detail/detail_page.dart';
 import '../widgets/cards.dart';
 
-/// 搜索页：输入框 + 历史 + 结果网格。
+/// 搜索页：内联暗色搜索框 + 搜索历史 + 海报结果网格（无重复 AppBar）。
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key});
 
@@ -37,31 +37,81 @@ class _SearchPageState extends State<SearchPage> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
 
-    return Scaffold(
-      appBar: AppBar(
-        title: TextField(
-          controller: _ctrl,
-          focusNode: _focus,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: '搜索电影、剧集、综艺…',
-            border: InputBorder.none,
-            suffixIcon: IconButton(
-              icon: const Icon(Icons.search),
-              onPressed: () => _doSearch(_ctrl.text),
+    return ColoredBox(
+      color: TVBoxColors.background,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 64),
+        child: Column(
+          children: [
+            // 内联搜索栏
+            Padding(
+              padding: const EdgeInsets.fromLTRB(36, 14, 36, 12),
+              child: Container(
+                height: 46,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: TVBoxColors.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: TVBoxColors.divider),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.search_rounded,
+                      color: TVBoxColors.textSecondary,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: _ctrl,
+                        focusNode: _focus,
+                        style: const TextStyle(fontSize: 15),
+                        decoration: const InputDecoration(
+                          hintText: '搜索电影、剧集、综艺、演员…',
+                          border: InputBorder.none,
+                          isDense: true,
+                        ),
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: _doSearch,
+                      ),
+                    ),
+                    if (_ctrl.text.isNotEmpty || _keyword.isNotEmpty)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.close,
+                          size: 18,
+                          color: TVBoxColors.textSecondary,
+                        ),
+                        onPressed: () {
+                          _ctrl.clear();
+                          setState(() => _keyword = '');
+                          context.read<AppState>().clearSearch();
+                        },
+                      ),
+                    FilledButton(
+                      onPressed: () => _doSearch(_ctrl.text),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: TVBoxColors.accent,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 8,
+                        ),
+                      ),
+                      child: const Text('搜索'),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
-          textInputAction: TextInputAction.search,
-          onSubmitted: _doSearch,
+            Expanded(child: _body(state)),
+          ],
         ),
-        backgroundColor: TVBoxColors.background,
       ),
-      body: _body(state),
     );
   }
 
   Widget _body(AppState state) {
-    // 有关键词 → 结果；无关键词 → 历史
     if (_keyword.isEmpty) {
       if (state.searchHistory.isEmpty) {
         return const Center(
@@ -71,30 +121,42 @@ class _SearchPageState extends State<SearchPage> {
           ),
         );
       }
-      return ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const Text(
-            '搜索历史',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          ...state.searchHistory.map(
-            (kw) => ListTile(
-              leading: const Icon(Icons.history, size: 18),
-              title: Text(kw),
-              onTap: () {
-                _ctrl.text = kw;
-                _doSearch(kw);
-              },
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(36, 12, 36, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '搜索历史',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: state.searchHistory
+                  .map(
+                    (kw) => ActionChip(
+                      avatar: const Icon(Icons.history, size: 16),
+                      label: Text(kw),
+                      backgroundColor: TVBoxColors.surface,
+                      onPressed: () {
+                        _ctrl.text = kw;
+                        _doSearch(kw);
+                      },
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+        ),
       );
     }
 
     if (state.searchLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(color: TVBoxColors.accent),
+      );
     }
     if (state.searchError != null && state.searchResults.isEmpty) {
       return Center(
@@ -115,12 +177,12 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     return GridView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(36, 12, 36, 36),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 160,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 0.62,
+        maxCrossAxisExtent: 176,
+        mainAxisSpacing: 16,
+        crossAxisSpacing: 16,
+        childAspectRatio: 0.66,
       ),
       itemCount: state.searchResults.length,
       itemBuilder: (_, i) {

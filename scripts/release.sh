@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# 冬瓜TV（V8TVBox）一键发布脚本
+# V8TV（V8TVBox）一键发布脚本
 #
 # 流程：preflight → version → 门禁(analyze/test) → build(release) → package(DMG)
 #      → deploy(/Applications) → commit(版本/CHANGELOG) → tag → push → GitHub Release
@@ -25,8 +25,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${PROJECT_ROOT}"
 
-APP_NAME="tvbox"
-BUNDLE_ID="com.donggua.tvbox"
+APP_NAME="V8TV"
+BUNDLE_ID="com.v8tv.app"
 INSTALL_DIR="/Applications"
 TARGET_APP="${INSTALL_DIR}/${APP_NAME}.app"
 DIST_DIR="${PROJECT_ROOT}/build/dist"
@@ -67,7 +67,7 @@ die()  { echo -e "\n${RED}✗ 中止@[$1]${NC} $2" >&2; exit 1; }
 
 usage() {
   cat << EOF
-冬瓜TV 一键发布脚本
+V8TV 一键发布脚本
 
 用法:
   ./scripts/release.sh [options] [VERSION] [-y]
@@ -328,7 +328,7 @@ show_plan() {
   echo -e "  目标版本:   ${TARGET_VERSION}+${TARGET_BUILD}  → tag ${TAG_NAME}"
   echo -e "  质量门禁:   $([[ "${SKIP_TESTS}" == true ]] && echo '跳过 (--skip-tests)' || echo 'flutter analyze + flutter test')"
   echo -e "  构建:       flutter build macos --release --build-name ${TARGET_VERSION} --build-number ${TARGET_BUILD}"
-  echo -e "  打包:       ${DIST_DIR}/tvbox-macos-${TAG_NAME}.dmg (+ .sha256)"
+  echo -e "  打包:       ${DIST_DIR}/V8TV-macos-${TAG_NAME}.dmg (+ .sha256)"
   echo -e "  部署:       $([[ "${NO_DEPLOY}" == true ]] && echo '跳过 (--no-deploy)' || echo "${TARGET_APP}")"
   echo -e "  提交:       pubspec.yaml$([[ "${NO_CHANGELOG}" == true ]] && echo '' || echo ' + CHANGELOG.md')"
   echo -e "  tag:        ${TAG_NAME}（附注）"
@@ -414,7 +414,7 @@ build_app() {
 package_dmg() {
   step "package" "生成 DMG 与 SHA256"
   local app="${PROJECT_ROOT}/build/macos/Build/Products/Release/${APP_NAME}.app"
-  local dmg="${DIST_DIR}/tvbox-macos-${TAG_NAME}.dmg"
+  local dmg="${DIST_DIR}/V8TV-macos-${TAG_NAME}.dmg"
   local staging="${PROJECT_ROOT}/build/dmg_staging"
   local app_link="/Applications"
   mkdir -p "${DIST_DIR}"
@@ -428,7 +428,7 @@ package_dmg() {
     # 注意：staging 里不要预先放 Applications 软链——create-dmg 的
     # --app-drop-link 会自己在挂载卷里创建它，预放会导致 "File exists" 失败。
     if timeout 60 create-dmg \
-        --volname "冬瓜TV ${TARGET_VERSION}" \
+        --volname "V8TV ${TARGET_VERSION}" \
         --window-pos 200 120 --window-size 660 420 \
         --icon-size 100 \
         --icon "${APP_NAME}.app" 160 190 \
@@ -454,7 +454,7 @@ package_dmg() {
   if [[ "${made}" == false ]]; then
     info "hdiutil create -srcfolder ..."
     ln -s "${app_link}" "${staging}/Applications"
-    hdiutil create -srcfolder "${staging}" -volname "冬瓜TV ${TARGET_VERSION}" \
+    hdiutil create -srcfolder "${staging}" -volname "V8TV ${TARGET_VERSION}" \
       -format UDZO -ov "${dmg}" > /tmp/tvbox_release_hdiutil.log 2>&1 \
       || { tail -n 20 /tmp/tvbox_release_hdiutil.log >&2; die package "DMG 创建失败"; }
     ok "hdiutil 完成"
@@ -555,7 +555,7 @@ write_notes_file() {
     echo
     echo
     echo "### 安装包"
-    echo "- \`tvbox-macos-${TAG_NAME}.dmg\`（macOS 10.15+，universal x86_64/arm64）"
+    echo "- \`V8TV-macos-${TAG_NAME}.dmg\`（macOS 10.15+，universal x86_64/arm64）"
     echo "- 首次打开如提示未验证开发者：右键 → 打开"
     echo
   } > "${NOTES_FILE}"
@@ -723,7 +723,7 @@ create_release() {
     return 0
   fi
 
-  local dmg="${DIST_DIR}/tvbox-macos-${TAG_NAME}.dmg"
+  local dmg="${DIST_DIR}/V8TV-macos-${TAG_NAME}.dmg"
   local assets=()
   if [[ -f "${dmg}" ]]; then assets+=("${dmg}"); fi
   if [[ -f "${dmg}.sha256" ]]; then assets+=("${dmg}.sha256"); fi
@@ -733,12 +733,12 @@ create_release() {
 
   local out
   if out="$(gh release create "${TAG_NAME}" "${assets[@]}" \
-      --title "冬瓜TV ${TAG_NAME}" --notes-file "${NOTES_FILE}" --verify-tag 2>&1)"; then
+      --title "V8TV ${TAG_NAME}" --notes-file "${NOTES_FILE}" --verify-tag 2>&1)"; then
     ok "Release 已创建: ${out}"
     RELEASE_URL="${out}"
   else
     warn "gh release create 失败: ${out}"
-    echo -e "  可稍后手工执行: gh release create ${TAG_NAME} ${assets[*]} --title \"冬瓜TV ${TAG_NAME}\" --notes-file ${NOTES_FILE}" >&2
+    echo -e "  可稍后手工执行: gh release create ${TAG_NAME} ${assets[*]} --title \"V8TV ${TAG_NAME}\" --notes-file ${NOTES_FILE}" >&2
   fi
 }
 
@@ -746,7 +746,7 @@ create_release() {
 # 10. 总结
 # ------------------------------------------------------------------------------
 summary() {
-  local dmg="${DIST_DIR}/tvbox-macos-${TAG_NAME}.dmg"
+  local dmg="${DIST_DIR}/V8TV-macos-${TAG_NAME}.dmg"
   local sha="?"
   if [[ -f "${dmg}.sha256" ]]; then sha="$(awk '{print $1}' "${dmg}.sha256")"; fi
   echo

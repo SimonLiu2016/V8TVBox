@@ -7,7 +7,7 @@ import '../../theme/app_theme.dart';
 import '../detail/detail_page.dart';
 import '../widgets/cards.dart';
 
-/// 分类浏览页：子分类 Tab + 视频网格 + 无限滚动。
+/// 分类浏览页：内联子分类筛选条 + 竖向海报网格 + 无限滚动（无重复 AppBar）。
 class CategoryPage extends StatefulWidget {
   final int parentId;
   final String title;
@@ -89,48 +89,76 @@ class _CategoryPageState extends State<CategoryPage> {
     final children = state.childrenOf(widget.parentId);
     final subs = children.where((c) => c.id != widget.parentId).toList();
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        backgroundColor: TVBoxColors.background,
-      ),
-      body: Column(
-        children: [
-          // 子分类 Tab
-          if (subs.isNotEmpty)
-            SizedBox(
-              height: 48,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: subs.length + 1,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final active =
-                      (i == 0 && _subCategoryId == null) ||
-                      (i > 0 && _subCategoryId == subs[i - 1].id);
-                  return ChoiceChip(
-                    label: Text(i == 0 ? '全部' : subs[i - 1].name),
-                    selected: active,
-                    onSelected: (_) {
-                      setState(() {
-                        _subCategoryId = i == 0 ? null : subs[i - 1].id;
-                      });
-                      _load();
-                    },
-                  );
-                },
+    return ColoredBox(
+      color: TVBoxColors.background,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 64),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // 内联标题与子分类筛选条
+            Padding(
+              padding: const EdgeInsets.fromLTRB(36, 12, 36, 8),
+              child: Row(
+                children: [
+                  Text(
+                    widget.title,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 24),
+                  if (subs.isNotEmpty)
+                    Expanded(
+                      child: SizedBox(
+                        height: 36,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: subs.length + 1,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (_, i) {
+                            final active =
+                                (i == 0 && _subCategoryId == null) ||
+                                (i > 0 && _subCategoryId == subs[i - 1].id);
+                            return ChoiceChip(
+                              label: Text(i == 0 ? '全部' : subs[i - 1].name),
+                              selected: active,
+                              selectedColor: TVBoxColors.accent,
+                              labelStyle: TextStyle(
+                                fontSize: 12,
+                                color: active
+                                    ? Colors.white
+                                    : TVBoxColors.textSecondary,
+                              ),
+                              onSelected: (_) {
+                                setState(() {
+                                  _subCategoryId = i == 0
+                                      ? null
+                                      : subs[i - 1].id;
+                                });
+                                _load();
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-          Expanded(child: _body()),
-        ],
+            Expanded(child: _body()),
+          ],
+        ),
       ),
     );
   }
 
   Widget _body() {
     if (_loading && _items.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(color: TVBoxColors.accent),
+      );
     }
     if (_error != null && _items.isEmpty) {
       return Center(
@@ -149,17 +177,19 @@ class _CategoryPageState extends State<CategoryPage> {
     }
     return GridView.builder(
       controller: _scroll,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(36, 12, 36, 36),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 160,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 0.62,
+        maxCrossAxisExtent: 176,
+        mainAxisSpacing: 16,
+        crossAxisSpacing: 16,
+        childAspectRatio: 0.66,
       ),
       itemCount: _items.length + (_hasMore ? 4 : 0),
       itemBuilder: (_, i) {
         if (i >= _items.length) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(
+            child: CircularProgressIndicator(color: TVBoxColors.accent),
+          );
         }
         final v = _items[i];
         return PosterCard(

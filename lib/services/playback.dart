@@ -125,6 +125,7 @@ class PlayUrlResolver {
 /// 播放控制接口：便于快捷键等 UI 层与具体播放器解耦（也便于测试）。
 abstract interface class PlaybackControls {
   Future<void> togglePlay();
+  Future<void> stop();
   Future<void> seek(Duration d);
   Future<void> seekBy(Duration d);
   Future<void> setVolume(double v);
@@ -165,6 +166,9 @@ class PlayerController implements PlaybackControls {
 
   @override
   Future<void> togglePlay() => player.playOrPause();
+
+  @override
+  Future<void> stop() => player.stop();
 
   @override
   Future<void> seek(Duration d) => player.seek(d);

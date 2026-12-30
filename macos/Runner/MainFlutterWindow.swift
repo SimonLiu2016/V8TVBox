@@ -8,7 +8,53 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    // 无原生标题栏沉浸式暗色窗口
+    self.styleMask.insert(.fullSizeContentView)
+    self.titlebarAppearsTransparent = true
+    self.titleVisibility = .hidden
+    self.isMovableByWindowBackground = false
+    self.backgroundColor = NSColor(
+      red: 0x0A / 255.0,
+      green: 0x0A / 255.0,
+      blue: 0x0A / 255.0,
+      alpha: 1.0
+    )
+    self.minSize = NSSize(width: 960, height: 620)
+    if windowFrame.width < 1180 || windowFrame.height < 720 {
+      self.setContentSize(NSSize(width: 1280, height: 800))
+      self.center()
+    }
+
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    // 主窗口拖拽 / 最大化通道
+    let windowChannel = FlutterMethodChannel(
+      name: "com.v8tv.app/window",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    windowChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      switch call.method {
+      case "startDrag":
+        if let event = NSApp.currentEvent {
+          self.performDrag(with: event)
+        }
+        result(nil)
+      case "toggleZoom":
+        self.zoom(nil)
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    // 注册独立原生播放窗口管理通道
+    PlayerWindowManager.shared.attachMainMessenger(
+      flutterViewController.engine.binaryMessenger
+    )
 
     super.awakeFromNib()
   }

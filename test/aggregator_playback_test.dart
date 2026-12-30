@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tvbox/data/maccms_client.dart';
 import 'package:tvbox/models/models.dart';
 import 'package:tvbox/services/config_service.dart';
+import 'package:tvbox/services/player_window_service.dart';
 import 'package:tvbox/services/source_aggregator.dart';
 import 'package:tvbox/state/playback_store.dart';
 
@@ -14,6 +15,7 @@ import 'package:tvbox/state/playback_store.dart';
 class _FakeAdapter implements HttpClientAdapter {
   final Map<String, List<int>> responses;
   final Set<String> failingHosts;
+  final List<Uri> requestedUris = [];
 
   _FakeAdapter(this.responses, this.failingHosts);
 
@@ -24,6 +26,7 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final uri = options.uri;
+    requestedUris.add(uri);
     if (failingHosts.contains(uri.host)) {
       throw DioException(
         requestOptions: options,
@@ -221,6 +224,81 @@ void main() {
       expect(store.resumePosition(key), isNull);
       await store.flush(key, 40);
       expect(store.resumePosition(key), 40);
+    });
+  });
+
+  group('V8TV 协议与独立播放窗口载荷', () {
+    test('getList 使用 ac=videolist 获取海报，getCategories 保持 ac=list', () async {
+      final dio = Dio();
+      final adapter = _FakeAdapter({
+        'v8.example': _listJson([
+          {
+            'vod_id': 42,
+            'vod_name': '盗梦空间',
+            'vod_pic': 'https://img.example/inception.jpg',
+            'vod_year': '2010',
+          },
+        ]),
+      }, {});
+      dio.httpClientAdapter = adapter;
+      final client = MaccmsClient(dio: dio);
+      const src = Source(id: 'v8', name: 'V8', api: 'https://v8.example/api');
+
+      final listResult = await client.getList(src, page: 1);
+      expect(adapter.requestedUris.last.queryParameters['ac'], 'videolist');
+      expect(
+        listResult.items.single.poster,
+        'https://img.example/inception.jpg',
+      );
+
+      final cats = await client.getCategories(src);
+      expect(adapter.requestedUris.last.queryParameters['ac'], 'list');
+      expect(cats.single.name, '电影');
+    });
+
+    test('PlayerLaunchPayload 跨窗口 JSON 编解码往返一致', () {
+      const detail = VideoDetail(
+        id: 99,
+        title: '星际穿越',
+        subTitle: 'Interstellar',
+        poster: 'https://img.example/interstellar.jpg',
+        actor: '马修·麦康纳',
+        director: '克里斯托弗·诺兰',
+        blurb: '穿越虫洞',
+        remarks: 'HD',
+        year: '2014',
+        area: '美国',
+        lang: '英语',
+        typeName: '科幻片',
+        rating: '9.4',
+        playUrl: '',
+        playFrom: '',
+        playNote: '',
+        playSources: [],
+        sourceId: 'ffzy',
+      );
+      const sources = [
+        PlaySource(
+          name: 'ffm3u8',
+          episodes: [
+            Episode(name: 'HD', url: 'https://play.example/1.m3u8'),
+            Episode(name: '4K', url: 'https://play.example/2.m3u8'),
+          ],
+        ),
+      ];
+      const payload = PlayerLaunchPayload(
+        detail: detail,
+        allSources: sources,
+        sourceIndex: 0,
+        episodeIndex: 1,
+      );
+      final decoded = PlayerLaunchPayload.decode(payload.encode());
+      expect(decoded.detail.id, 99);
+      expect(decoded.detail.title, '星际穿越');
+      expect(decoded.sourceIndex, 0);
+      expect(decoded.episodeIndex, 1);
+      expect(decoded.currentEpisode.name, '4K');
+      expect(decoded.currentEpisode.url, 'https://play.example/2.m3u8');
     });
   });
 }

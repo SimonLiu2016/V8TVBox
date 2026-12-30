@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -7,11 +8,12 @@ import 'package:provider/provider.dart';
 
 import '../../models/models.dart';
 import '../../services/playback.dart';
+import '../../services/player_window_service.dart';
 import '../../state/playback_store.dart';
 import '../../theme/app_theme.dart';
 
-/// 切换原生窗口全屏（macOS 走 media_kit_video 的 MethodChannel；其他桌面/移动端保持空实现）。
-Future<void> _setNativeFullscreen(bool fullscreen) async {
+/// 切换非独立窗口模式下的原生全屏。
+Future<void> _setFallbackNativeFullscreen(bool fullscreen) async {
   try {
     if (Platform.isMacOS) {
       await const MethodChannel(
@@ -32,7 +34,7 @@ Future<void> _setNativeFullscreen(bool fullscreen) async {
   }
 }
 
-/// 播放页：全屏覆盖层。
+/// 播放页：支持独立原生播放窗口（macOS 默认）以及路由降级模式。
 class PlayerPage extends StatefulWidget {
   final VideoDetail detail;
   final PlaySource source;
@@ -45,6 +47,12 @@ class PlayerPage extends StatefulWidget {
   /// [source] 在 [allSources] 中的下标。
   final int initialSourceIndex;
 
+  /// 是否运行在独立原生播放窗口中。
+  final bool standaloneWindow;
+
+  /// 独立窗口复用切片版本号：每次变化时原地切换播放内容，无需重建窗口或播放器。
+  final int loadRevision;
+
   const PlayerPage({
     super.key,
     required this.detail,
@@ -53,15 +61,21 @@ class PlayerPage extends StatefulWidget {
     this.src,
     this.allSources,
     this.initialSourceIndex = 0,
+    this.standaloneWindow = false,
+    this.loadRevision = 0,
   });
 
   @override
-  State<PlayerPage> createState() => _PlayerPageState();
+  State<PlayerPage> createState() => PlayerPageState();
 }
 
-class _PlayerPageState extends State<PlayerPage> {
+class PlayerPageState extends State<PlayerPage> {
   late final PlayerController _pc;
   final PlayUrlResolver _resolver = PlayUrlResolver();
+  final List<StreamSubscription<dynamic>> _subs = [];
+
+  PlaybackStore? _playbackStore;
+  Timer? _hideTimer;
 
   bool _controlsVisible = true;
   bool _loading = true;
@@ -69,13 +83,16 @@ class _PlayerPageState extends State<PlayerPage> {
   double _position = 0;
   double _duration = 0;
   bool _playing = false;
-  double _volume = 1.0;
+  double _volume = 100.0;
   double _rate = 1.0;
   bool _showDrawer = false;
   late int _sourceIndex;
   int _currentEpIndex = 0;
   bool _resumePromptShown = false;
   bool _isFullscreen = false;
+  bool _alwaysOnTop = false;
+  bool _shuttingDown = false;
+  int _playGeneration = 0;
 
   List<PlaySource> get _sources =>
       widget.allSources != null && widget.allSources!.isNotEmpty
@@ -98,42 +115,115 @@ class _PlayerPageState extends State<PlayerPage> {
   void initState() {
     super.initState();
     _pc = PlayerController();
+    _syncSelectionFromWidget();
+    _subscribe();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_shuttingDown) {
+        _start();
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _playbackStore = context.read<PlaybackStore>();
+  }
+
+  @override
+  void didUpdateWidget(covariant PlayerPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.loadRevision != oldWidget.loadRevision ||
+        widget.detail.id != oldWidget.detail.id ||
+        widget.episode.url != oldWidget.episode.url) {
+      // 单窗复用：先落盘旧片进度并停止旧流，再原地切换新片
+      final oldKey =
+          '${oldWidget.detail.id}:${_currentSource.name}:${_currentEp.url}';
+      _playbackStore?.flush(oldKey, _position);
+      _syncSelectionFromWidget();
+      _resumePromptShown = false;
+      _position = 0;
+      _duration = 0;
+      _showDrawer = false;
+      _showControlsTemporarily();
+      _switchToNewMedia();
+    }
+  }
+
+  void _syncSelectionFromWidget() {
     _sourceIndex = widget.initialSourceIndex.clamp(0, _sources.length - 1);
     final eps = _currentSource.episodes;
     _currentEpIndex = eps.indexWhere((e) => e.url == widget.episode.url);
     if (_currentEpIndex < 0) _currentEpIndex = 0;
-    _subscribe();
-    _start();
+  }
+
+  Future<void> _switchToNewMedia() async {
+    if (_shuttingDown) return;
+    await _pc.stop();
+    if (!mounted || _shuttingDown) return;
+    await _start();
   }
 
   void _subscribe() {
-    _pc.positionStream.listen((d) {
-      if (!mounted) return;
-      setState(() => _position = d.inMilliseconds / 1000);
-      context.read<PlaybackStore>().update(_progressKey, _position, _duration);
-    });
-    _pc.durationStream.listen((d) {
-      if (!mounted) return;
-      setState(() => _duration = d.inMilliseconds / 1000);
-    });
-    _pc.playingStream.listen((p) {
-      if (!mounted) return;
-      setState(() => _playing = p);
-    });
-    _pc.completedStream.listen((c) async {
-      if (c && mounted) {
-        await context.read<PlaybackStore>().clear(_progressKey);
+    _subs.add(
+      _pc.positionStream.listen((d) {
+        if (!mounted || _shuttingDown) return;
+        final pos = d.inMilliseconds / 1000;
+        setState(() => _position = pos);
+        _playbackStore?.update(_progressKey, pos, _duration);
+      }),
+    );
+    _subs.add(
+      _pc.durationStream.listen((d) {
+        if (!mounted || _shuttingDown) return;
+        setState(() => _duration = d.inMilliseconds / 1000);
+      }),
+    );
+    _subs.add(
+      _pc.playingStream.listen((p) {
+        if (!mounted || _shuttingDown) return;
+        setState(() => _playing = p);
+        if (p) {
+          _scheduleAutoHide();
+        } else {
+          _hideTimer?.cancel();
+        }
+      }),
+    );
+    _subs.add(
+      _pc.completedStream.listen((c) async {
+        if (c && mounted && !_shuttingDown) {
+          await _playbackStore?.clear(_progressKey);
+        }
+      }),
+    );
+  }
+
+  void _showControlsTemporarily() {
+    if (!mounted) return;
+    if (!_controlsVisible) {
+      setState(() => _controlsVisible = true);
+    }
+    _scheduleAutoHide();
+  }
+
+  void _scheduleAutoHide() {
+    _hideTimer?.cancel();
+    if (!_playing || _showDrawer) return;
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _playing && !_showDrawer) {
+        setState(() => _controlsVisible = false);
       }
     });
   }
 
   Future<void> _start() async {
-    final store = context.read<PlaybackStore>();
-    final resume = store.resumePosition(_progressKey) ?? 0;
+    final store = _playbackStore;
+    final resume = store?.resumePosition(_progressKey) ?? 0;
     if (resume > 5 && !_resumePromptShown) {
       _resumePromptShown = true;
       final ok = await _showResumeDialog(resume);
-      if (!mounted) return;
+      if (!mounted || _shuttingDown) return;
       if (ok == true) {
         await _doPlay(resume: true, position: resume);
       } else {
@@ -156,7 +246,7 @@ class _PlayerPageState extends State<PlayerPage> {
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('从头播放'),
           ),
-          ElevatedButton(
+          FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('继续播放'),
           ),
@@ -166,12 +256,20 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   Future<void> _doPlay({bool resume = false, double position = 0}) async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    final gen = ++_playGeneration;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    if (widget.standaloneWindow) {
+      PlayerWindowService.setTitle(
+        '${widget.detail.title} · ${_currentEp.name}',
+      );
+    }
     final resolved = await _resolver.resolve(_currentEp);
-    if (!mounted) return;
+    if (!mounted || _shuttingDown || gen != _playGeneration) return;
     if (!resolved.ok) {
       setState(() {
         _loading = false;
@@ -180,11 +278,53 @@ class _PlayerPageState extends State<PlayerPage> {
       return;
     }
     await _pc.play(resolved.url, resume: resume, position: position);
-    if (!mounted) return;
+    if (!mounted || _shuttingDown || gen != _playGeneration) return;
     setState(() {
       _loading = false;
       _playing = true;
     });
+    _scheduleAutoHide();
+  }
+
+  /// 幂等彻底关闭播放器：取消全部订阅 → 停止解码与发声 → 落盘进度 → 销毁 libmpv。
+  Future<void> _shutdownPlayer() async {
+    if (_shuttingDown) return;
+    _shuttingDown = true;
+    _playGeneration++;
+    _hideTimer?.cancel();
+    for (final s in _subs) {
+      await s.cancel();
+    }
+    _subs.clear();
+
+    try {
+      await _pc.stop();
+    } catch (_) {}
+
+    final store = _playbackStore;
+    if (store != null && _position > 0) {
+      try {
+        await store.flush(_progressKey, _position);
+      } catch (_) {}
+    }
+
+    try {
+      await _pc.dispose();
+    } catch (_) {}
+  }
+
+  /// 供原生窗口关闭回调或页内关闭按钮调用。
+  Future<void> shutdownAndClose({bool notifyNativeClose = false}) async {
+    await _shutdownPlayer();
+    if (widget.standaloneWindow && notifyNativeClose) {
+      await PlayerWindowService.closeWindow();
+    }
+  }
+
+  /// 同步原生窗口全屏状态变化。
+  void onNativeFullscreenChanged(bool fullscreen) {
+    if (!mounted) return;
+    setState(() => _isFullscreen = fullscreen);
   }
 
   String _fmt(double s) {
@@ -195,24 +335,44 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
-    final store = context.read<PlaybackStore>();
-    store.flush(_progressKey, _position);
-    _pc.dispose();
+    // 绝不在此处调用 context.read()，所有释放均使用提前缓存的引用。
+    unawaited(_shutdownPlayer());
     super.dispose();
   }
 
   Future<void> _toggleFullscreen() async {
+    if (widget.standaloneWindow) {
+      await PlayerWindowService.toggleFullscreen();
+      return;
+    }
     final next = !_isFullscreen;
     setState(() => _isFullscreen = next);
-    await _setNativeFullscreen(next);
+    await _setFallbackNativeFullscreen(next);
+  }
+
+  Future<void> _toggleAlwaysOnTop() async {
+    final next = !_alwaysOnTop;
+    setState(() => _alwaysOnTop = next);
+    if (widget.standaloneWindow) {
+      await PlayerWindowService.setAlwaysOnTop(next);
+    }
   }
 
   Future<void> _onBack() async {
     if (_isFullscreen) {
-      setState(() => _isFullscreen = false);
-      await _setNativeFullscreen(false);
+      if (widget.standaloneWindow) {
+        await PlayerWindowService.toggleFullscreen();
+      } else {
+        setState(() => _isFullscreen = false);
+        await _setFallbackNativeFullscreen(false);
+      }
       return;
     }
+    if (widget.standaloneWindow) {
+      await shutdownAndClose(notifyNativeClose: true);
+      return;
+    }
+    await _shutdownPlayer();
     if (mounted) Navigator.of(context).maybePop();
   }
 
@@ -224,24 +384,43 @@ class _PlayerPageState extends State<PlayerPage> {
       onBack: _onBack,
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: Stack(
-          children: [
-            // 视频层
-            Center(
-              child: Video(
-                controller: _pc.controller,
-                controls: NoVideoControls,
+        body: MouseRegion(
+          onHover: (_) => _showControlsTemporarily(),
+          child: Stack(
+            children: [
+              // 视频层
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (_controlsVisible) {
+                      setState(() => _controlsVisible = false);
+                    } else {
+                      _showControlsTemporarily();
+                    }
+                  },
+                  onDoubleTap: _toggleFullscreen,
+                  child: Center(
+                    child: Video(
+                      controller: _pc.controller,
+                      controls: NoVideoControls,
+                    ),
+                  ),
+                ),
               ),
-            ),
-            // 加载指示
-            if (_loading) const Center(child: CircularProgressIndicator()),
-            // 错误
-            if (_error != null) _buildError(),
-            // 控制层
-            if (_controlsVisible) _buildControls(),
-            // 选集抽屉
-            if (_showDrawer) _buildDrawer(),
-          ],
+              // 加载指示
+              if (_loading)
+                const Center(
+                  child: CircularProgressIndicator(color: TVBoxColors.accent),
+                ),
+              // 错误
+              if (_error != null) _buildError(),
+              // 控制层
+              if (_controlsVisible) _buildControls(),
+              // 选集抽屉
+              if (_showDrawer) _buildDrawer(),
+            ],
+          ),
         ),
       ),
     );
@@ -250,130 +429,266 @@ class _PlayerPageState extends State<PlayerPage> {
   Widget _buildError() {
     final hasOtherLines = _sources.length > 1;
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.error_outline, color: Colors.white, size: 48),
-          const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: Text(
-              _error!,
-              style: const TextStyle(color: Colors.white),
-              textAlign: TextAlign.center,
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (hasOtherLines || _currentSource.episodes.length > 1)
-            FilledButton(
-              onPressed: () => setState(() => _showDrawer = true),
-              child: Text(hasOtherLines ? '切换其他线路' : '选择其他分集'),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildControls() {
-    return Positioned.fill(
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: () => setState(() => _controlsVisible = false),
-        child: Container(
-          color: Colors.black.withValues(alpha: 0.4),
-          child: Column(
-            children: [
-              // 顶部栏
-              Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.arrow_back, color: Colors.white),
-                    onPressed: _onBack,
-                  ),
-                  Expanded(
-                    child: Text(
-                      widget.detail.title,
-                      style: const TextStyle(color: Colors.white, fontSize: 16),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Text(
-                    '${_currentSource.name} · ${_currentEp.name}',
-                    style: const TextStyle(color: Colors.white70, fontSize: 13),
-                  ),
-                  const SizedBox(width: 16),
-                ],
+      child: Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, color: Colors.white, size: 48),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Text(
+                _error!,
+                style: const TextStyle(color: Colors.white),
+                textAlign: TextAlign.center,
               ),
-              const Spacer(),
-              // 进度条
-              Slider(
-                value: _duration > 0 ? _position.clamp(0, _duration) : 0,
-                max: _duration > 0 ? _duration : 1,
-                onChanged: (v) {
-                  setState(() => _position = v);
-                  _pc.seek(Duration(seconds: v.round()));
-                },
-                activeColor: TVBoxColors.accent,
-              ),
-              // 底部控件
-              Row(
-                children: [
-                  IconButton(
-                    icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
-                    color: Colors.white,
-                    onPressed: _pc.togglePlay,
-                  ),
-                  Text(
-                    '${_fmt(_position)} / ${_fmt(_duration)}',
-                    style: const TextStyle(color: Colors.white70),
-                  ),
-                  const Spacer(),
-                  _iconBtn(Icons.speed, '${_rate}x', _toggleRate),
-                  _iconBtn(
-                    _volume > 0 ? Icons.volume_up : Icons.volume_off,
-                    null,
-                    _toggleMute,
-                  ),
-                  _iconBtn(Icons.picture_in_picture, null, () {
-                    _pc.setKeepOpen(true);
-                  }),
-                  _iconBtn(
-                    Icons.playlist_play,
-                    null,
-                    () => setState(() => _showDrawer = true),
-                  ),
-                  _iconBtn(
-                    _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-                    null,
-                    _toggleFullscreen,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OutlinedButton(
+                  onPressed: _doPlay,
+                  child: const Text('重试'),
+                ),
+                if (hasOtherLines || _currentSource.episodes.length > 1) ...[
+                  const SizedBox(width: 12),
+                  FilledButton(
+                    onPressed: () => setState(() => _showDrawer = true),
+                    child: Text(hasOtherLines ? '切换其他线路' : '选择其他分集'),
                   ),
                 ],
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _iconBtn(IconData icon, String? label, VoidCallback onTap) {
-    return InkWell(
+  Widget _buildControls() {
+    // 独立窗口非全屏时，左上角为 macOS 红黄绿交通灯留出 76px 安全区
+    final trafficLightInset =
+        (Platform.isMacOS && widget.standaloneWindow && !_isFullscreen)
+        ? 76.0
+        : 8.0;
+
+    return Positioned.fill(
+      child: Column(
+        children: [
+          // 顶部栏（支持拖拽移动窗口 & 双击缩放）
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onPanStart: widget.standaloneWindow
+                ? (_) => PlayerWindowService.startDrag()
+                : null,
+            onDoubleTap: widget.standaloneWindow
+                ? PlayerWindowService.toggleZoom
+                : null,
+            child: Container(
+              height: 56,
+              padding: EdgeInsets.only(left: trafficLightInset, right: 16),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.78),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: widget.standaloneWindow ? '关闭播放窗口' : '返回',
+                    icon: const Icon(Icons.arrow_back, color: Colors.white),
+                    onPressed: _onBack,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      widget.detail.title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      '${_currentSource.name} · ${_currentEp.name}',
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // 中间空白区：点击隐藏控制层、双击切换全屏
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => setState(() => _controlsVisible = false),
+              onDoubleTap: _toggleFullscreen,
+              child: const SizedBox.expand(),
+            ),
+          ),
+          // 底部控制条
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.transparent,
+                  Colors.black.withValues(alpha: 0.85),
+                ],
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3.5,
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 6,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 12,
+                    ),
+                  ),
+                  child: Slider(
+                    value: _duration > 0 ? _position.clamp(0, _duration) : 0,
+                    max: _duration > 0 ? _duration : 1,
+                    onChanged: (v) {
+                      setState(() => _position = v);
+                      _pc.seek(Duration(seconds: v.round()));
+                      _showControlsTemporarily();
+                    },
+                    activeColor: TVBoxColors.accent,
+                    inactiveColor: Colors.white24,
+                  ),
+                ),
+                Row(
+                  children: [
+                    IconButton(
+                      icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
+                      color: Colors.white,
+                      iconSize: 26,
+                      onPressed: () {
+                        _pc.togglePlay();
+                        _showControlsTemporarily();
+                      },
+                    ),
+                    Text(
+                      '${_fmt(_position)} / ${_fmt(_duration)}',
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const Spacer(),
+                    _iconBtn(
+                      Icons.speed,
+                      '${_rate}x',
+                      _toggleRate,
+                      tooltip: '倍速切换',
+                    ),
+                    _iconBtn(
+                      _volume > 0 ? Icons.volume_up : Icons.volume_off,
+                      null,
+                      _toggleMute,
+                      tooltip: _volume > 0 ? '静音' : '取消静音',
+                    ),
+                    if (widget.standaloneWindow)
+                      _iconBtn(
+                        _alwaysOnTop
+                            ? Icons.push_pin
+                            : Icons.push_pin_outlined,
+                        _alwaysOnTop ? '已置顶' : '置顶',
+                        _toggleAlwaysOnTop,
+                        active: _alwaysOnTop,
+                        tooltip: '窗口悬浮置顶',
+                      ),
+                    _iconBtn(
+                      Icons.playlist_play,
+                      '选集',
+                      () {
+                        _hideTimer?.cancel();
+                        setState(() => _showDrawer = true);
+                      },
+                      tooltip: '线路与选集',
+                    ),
+                    _iconBtn(
+                      _isFullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                      null,
+                      _toggleFullscreen,
+                      tooltip: _isFullscreen ? '退出全屏' : '全屏',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _iconBtn(
+    IconData icon,
+    String? label,
+    VoidCallback onTap, {
+    bool active = false,
+    String? tooltip,
+  }) {
+    final color = active ? TVBoxColors.accent : Colors.white;
+    final btn = InkWell(
+      borderRadius: BorderRadius.circular(6),
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: Colors.white),
+            Icon(icon, color: color, size: 20),
             if (label != null)
               Padding(
                 padding: const EdgeInsets.only(left: 4),
-                child: Text(label, style: const TextStyle(color: Colors.white)),
+                child: Text(
+                  label,
+                  style: TextStyle(color: color, fontSize: 13),
+                ),
               ),
           ],
         ),
       ),
     );
+    if (tooltip != null) {
+      return Tooltip(message: tooltip, child: btn);
+    }
+    return btn;
   }
 
   void _toggleRate() {
@@ -383,7 +698,7 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   void _toggleMute() {
-    _volume = _volume > 0 ? 0 : 1;
+    _volume = _volume > 0 ? 0 : 100;
     _pc.setVolume(_volume);
     setState(() {});
   }
@@ -397,6 +712,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _showDrawer = false;
       _position = 0;
       _duration = 0;
+      _resumePromptShown = false;
     });
     _doPlay();
   }
@@ -421,14 +737,36 @@ class _PlayerPageState extends State<PlayerPage> {
               child: Container(
                 width: 380,
                 color: TVBoxColors.surface,
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            '线路与选集',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, color: Colors.white70),
+                          onPressed: () => setState(() => _showDrawer = false),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
                     if (_sources.length > 1) ...[
                       const Text(
                         '线路',
-                        style: TextStyle(color: Colors.white, fontSize: 16),
+                        style: TextStyle(
+                          color: TVBoxColors.textSecondary,
+                          fontSize: 13,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Wrap(
@@ -442,12 +780,15 @@ class _PlayerPageState extends State<PlayerPage> {
                           );
                         }),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
                       const Divider(),
                     ],
                     Text(
                       '选集 · ${_currentSource.name}',
-                      style: const TextStyle(color: Colors.white, fontSize: 16),
+                      style: const TextStyle(
+                        color: TVBoxColors.textSecondary,
+                        fontSize: 13,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Expanded(
@@ -468,10 +809,22 @@ class _PlayerPageState extends State<PlayerPage> {
                                 return ListTile(
                                   dense: true,
                                   selected: active,
+                                  selectedTileColor: TVBoxColors.accent
+                                      .withValues(alpha: 0.16),
                                   selectedColor: TVBoxColors.accent,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
                                   title: Text(
                                     ep.name,
-                                    style: const TextStyle(color: Colors.white),
+                                    style: TextStyle(
+                                      color: active
+                                          ? TVBoxColors.accent
+                                          : Colors.white,
+                                      fontWeight: active
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
+                                    ),
                                   ),
                                   onTap: () => _selectEpisode(_sourceIndex, i),
                                 );
@@ -489,7 +842,7 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 }
 
-/// 播放器快捷键：空格播放/暂停、左右 ±10s、F 全屏、Esc 退出全屏/返回。
+/// 播放器快捷键：空格播放/暂停、左右 ±10s、F 全屏、Esc 退出全屏/关闭窗口。
 class PlayerShortcuts extends StatefulWidget {
   final Widget child;
   final PlaybackControls controller;
