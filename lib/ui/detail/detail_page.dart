@@ -279,6 +279,8 @@ class _DetailPageState extends State<DetailPage> {
                         _meta(d.lang),
                         _meta(d.typeName),
                         _meta(d.remarks),
+                        for (final tag in widget.item.aiTags)
+                          _meta('# $tag'),
                       ],
                     ),
                     const SizedBox(height: 20),

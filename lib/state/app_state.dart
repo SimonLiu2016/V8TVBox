@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/maccms_client.dart';
 import '../models/models.dart';
+import '../services/adult_classifier.dart';
+import '../services/ai_tagging_service.dart';
 import '../services/catalog_crawler.dart';
 import '../services/catalog_db.dart';
 import '../services/config_service.dart';
@@ -25,10 +27,19 @@ class AppState extends ChangeNotifier {
   final SourceSyncService sourceSync = SourceSyncService();
   late CatalogCrawler crawler;
   late DownloadService downloads;
+  late AiTaggingService aiTagging;
 
   List<Source> _sources = [];
   List<Source> get sources => _sources;
   List<Source> get enabledSources => _sources.where((s) => s.enabled).toList();
+
+  // 儿童保护（默认开启）与通用 AI 能力配置
+  bool _childProtectionEnabled = true;
+  bool get childProtectionEnabled => _childProtectionEnabled;
+  String _childPin = '';
+  String get childPin => _childPin;
+  AiCapabilityConfig _aiConfig = const AiCapabilityConfig();
+  AiCapabilityConfig get aiConfig => _aiConfig;
 
   String _subscriptionUrl = SourceSyncService.defaultSubscriptionUrl;
   String get subscriptionUrl => _subscriptionUrl;
@@ -107,6 +118,9 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     config = ConfigService(prefs);
     _subscriptionUrl = config.loadSubscriptionUrl();
+    _childProtectionEnabled = config.loadChildProtection();
+    _childPin = config.loadChildPin();
+    _aiConfig = config.loadAiCapabilityConfig();
     _searchHistory = config.loadSearchHistory();
     aggregator = SourceAggregator(client: client, concurrency: 8);
 
@@ -128,6 +142,16 @@ class AppState extends ChangeNotifier {
     );
     crawler.addListener(notifyListeners);
     await crawler.refreshCount();
+
+    aiTagging = AiTaggingService(
+      db: catalogDb,
+      getConfig: () => _aiConfig,
+      onBatchApplied: () {
+        unawaited(_loadHomeFromDb().then((_) => notifyListeners()));
+      },
+    );
+    aiTagging.addListener(notifyListeners);
+    await aiTagging.refreshStats();
 
     await _reloadUserLists();
     // 立即加载本地已缓存首页（秒开），若为空再走流式首屏
@@ -174,6 +198,10 @@ class AppState extends ChangeNotifier {
     _dbRefreshDebounce = Timer(const Duration(milliseconds: 800), () async {
       await _loadHomeFromDb();
       await _reloadFollowing();
+      await aiTagging.refreshStats();
+      if (_aiConfig.activeProvider != null && _aiConfig.autoTagOnIdle) {
+        unawaited(aiTagging.startBatchTagging(onlyIfAutoEnabled: true));
+      }
       notifyListeners();
     });
   }
@@ -227,11 +255,30 @@ class AppState extends ChangeNotifier {
     if (!catalogDb.isOpen) return;
     try {
       final results = await Future.wait([
-        catalogDb.queryVideos(limit: 40),
-        catalogDb.queryVideos(categoryGroup: 'movie', limit: 30),
-        catalogDb.queryVideos(categoryGroup: 'drama', limit: 30),
-        catalogDb.queryVideos(categoryGroup: 'variety', limit: 30),
-        catalogDb.queryVideos(categoryGroup: 'anime', limit: 30),
+        catalogDb.queryVideos(
+          excludeAdult: _childProtectionEnabled,
+          limit: 40,
+        ),
+        catalogDb.queryVideos(
+          categoryGroup: 'movie',
+          excludeAdult: _childProtectionEnabled,
+          limit: 30,
+        ),
+        catalogDb.queryVideos(
+          categoryGroup: 'drama',
+          excludeAdult: _childProtectionEnabled,
+          limit: 30,
+        ),
+        catalogDb.queryVideos(
+          categoryGroup: 'variety',
+          excludeAdult: _childProtectionEnabled,
+          limit: 30,
+        ),
+        catalogDb.queryVideos(
+          categoryGroup: 'anime',
+          excludeAdult: _childProtectionEnabled,
+          limit: 30,
+        ),
       ]);
       _homeItems = results[0];
       _homeMovies = results[1];
@@ -268,7 +315,7 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 查询某大类下的本地索引列表（自动过滤隐藏剧），支持子分类名与分页。
+  /// 查询某大类下的本地索引列表（自动过滤隐藏剧与儿童保护成人内容），支持子分类名与分页。
   Future<List<VideoItem>> queryLocalCategory({
     required String categoryGroup,
     String? subTypeKeyword,
@@ -278,13 +325,17 @@ class AppState extends ChangeNotifier {
     return catalogDb.queryVideos(
       categoryGroup: categoryGroup,
       typeNameKeyword: subTypeKeyword,
+      excludeAdult: _childProtectionEnabled,
       limit: limit,
       offset: offset,
     );
   }
 
   Future<List<String>> localSubTypes(String categoryGroup) {
-    return catalogDb.distinctSubTypes(categoryGroup);
+    return catalogDb.distinctSubTypes(
+      categoryGroup,
+      excludeAdult: _childProtectionEnabled,
+    );
   }
 
   /// 远程分页拉取并同步入本地索引（兜底或用户手动刷新时使用）。
@@ -297,15 +348,26 @@ class AppState extends ChangeNotifier {
     if (agg.items.isNotEmpty) {
       await catalogDb.upsertVideos(agg.items);
     }
-    final filtered = agg.items
-        .where((v) => !_hiddenKeys.contains(normalizeTitle(v.title)))
-        .toList();
+    final filtered = agg.items.where((v) {
+      if (_hiddenKeys.contains(normalizeTitle(v.title))) return false;
+      if (_childProtectionEnabled && _isItemAdult(v)) return false;
+      return true;
+    }).toList();
     return AggregatedItems(
       items: filtered,
       succeededSources: agg.succeededSources,
       failedSources: agg.failedSources,
     );
   }
+
+  bool _isItemAdult(VideoItem v) =>
+      v.isAdult ||
+      AdultContentClassifier.isAdult(
+        title: v.title,
+        typeName: v.typeName,
+        remarks: v.remarks,
+        aiTags: v.aiTags.join(','),
+      );
 
   // ---------- 搜索（本地索引 / 远程流式） ----------
 
@@ -334,6 +396,7 @@ class AppState extends ChangeNotifier {
         final local = await catalogDb.searchLocal(
           kw,
           filter: filter,
+          excludeAdult: _childProtectionEnabled,
           limit: 200,
         );
         sw.stop();
@@ -378,9 +441,12 @@ class AppState extends ChangeNotifier {
         )
         .listen(
           (agg) {
-            final matched = filter.hasAny
+            var matched = filter.hasAny
                 ? agg.items.where(filter.matches).toList()
                 : agg.items;
+            if (_childProtectionEnabled) {
+              matched = matched.where((v) => !_isItemAdult(v)).toList();
+            }
             _searchResults = matched;
             _searchLoading = false;
             final done = agg.succeededSources + agg.failedSources;
@@ -530,6 +596,73 @@ class AppState extends ChangeNotifier {
     return detail;
   }
 
+  // ---------- 儿童保护与 AI 打标 ----------
+
+  Future<void> setChildProtection(bool enabled) async {
+    _childProtectionEnabled = enabled;
+    await config.saveChildProtection(enabled);
+    if (enabled) {
+      _searchResults.removeWhere(_isItemAdult);
+    }
+    await _loadHomeFromDb();
+    notifyListeners();
+  }
+
+  Future<void> setChildPin(String pin) async {
+    _childPin = pin.trim();
+    await config.saveChildPin(_childPin);
+    notifyListeners();
+  }
+
+  Future<void> saveAiCapabilityConfig(AiCapabilityConfig cfg) async {
+    _aiConfig = cfg;
+    await config.saveAiCapabilityConfig(cfg);
+    notifyListeners();
+  }
+
+  Future<void> upsertAiProvider(AiProvider provider, {bool activate = false}) async {
+    final list = List<AiProvider>.from(_aiConfig.providers);
+    final idx = list.indexWhere((p) => p.id == provider.id);
+    if (idx >= 0) {
+      list[idx] = provider;
+    } else {
+      list.add(provider);
+    }
+    final nextActive = activate || _aiConfig.activeProviderId == null
+        ? provider.id
+        : _aiConfig.activeProviderId;
+    await saveAiCapabilityConfig(
+      _aiConfig.copyWith(providers: list, activeProviderId: nextActive),
+    );
+  }
+
+  Future<void> removeAiProvider(String id) async {
+    final list = _aiConfig.providers.where((p) => p.id != id).toList();
+    final removedActive = _aiConfig.activeProviderId == id;
+    await saveAiCapabilityConfig(
+      _aiConfig.copyWith(
+        providers: list,
+        activeProviderId: removedActive
+            ? (list.isNotEmpty ? list.first.id : null)
+            : _aiConfig.activeProviderId,
+        clearActive: removedActive && list.isEmpty,
+      ),
+    );
+  }
+
+  Future<void> setActiveAiProvider(String? id) async {
+    await saveAiCapabilityConfig(
+      _aiConfig.copyWith(
+        activeProviderId: id,
+        clearActive: id == null,
+      ),
+    );
+  }
+
+  Future<void> setAiAutoTagOnIdle(bool enabled) async {
+    await saveAiCapabilityConfig(_aiConfig.copyWith(autoTagOnIdle: enabled));
+  }
+
   // ---------- 源管理与外置热更新 ----------
 
   Future<void> saveSources(List<Source> sources) async {
@@ -642,6 +775,7 @@ class AppState extends ChangeNotifier {
     _searchSub?.cancel();
     crawler.dispose();
     downloads.dispose();
+    aiTagging.dispose();
     posterCache.removeListener(notifyListeners);
     super.dispose();
   }

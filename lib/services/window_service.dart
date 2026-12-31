@@ -23,4 +23,16 @@ class WindowService {
       // 静默忽略
     }
   }
+
+  /// 读取 macOS 系统 HTTP/HTTPS 代理（格式 `host:port`，未开启返回 null）。
+  static Future<String?> getSystemProxy() async {
+    if (!Platform.isMacOS) return null;
+    try {
+      final proxy = await _channel.invokeMethod<String>('getSystemProxy');
+      if (proxy == null || proxy.trim().isEmpty) return null;
+      return proxy.trim();
+    } catch (_) {
+      return null;
+    }
+  }
 }

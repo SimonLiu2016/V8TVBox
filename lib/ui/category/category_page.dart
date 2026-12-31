@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/models.dart';
+import '../../services/adult_classifier.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 import '../detail/detail_page.dart';
@@ -132,8 +133,21 @@ class _CategoryPageState extends State<CategoryPage> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    // 过滤内存里可能刚被隐藏的条目
-    final visibleItems = _items.where((v) => !state.isHidden(v)).toList();
+    // 过滤内存里刚被隐藏的条目及开启儿童保护后的成人内容
+    final visibleItems = _items.where((v) {
+      if (state.isHidden(v)) return false;
+      if (state.childProtectionEnabled &&
+          (v.isAdult ||
+              AdultContentClassifier.isAdult(
+                title: v.title,
+                typeName: v.typeName,
+                remarks: v.remarks,
+                aiTags: v.aiTags.join(','),
+              ))) {
+        return false;
+      }
+      return true;
+    }).toList();
 
     return ColoredBox(
       color: TVBoxColors.background,

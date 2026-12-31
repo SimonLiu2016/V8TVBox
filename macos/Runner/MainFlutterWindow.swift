@@ -46,6 +46,8 @@ class MainFlutterWindow: NSWindow {
       case "toggleZoom":
         self.zoom(nil)
         result(nil)
+      case "getSystemProxy":
+        result(Self.readSystemHttpProxy())
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -57,5 +59,28 @@ class MainFlutterWindow: NSWindow {
     )
 
     super.awakeFromNib()
+  }
+
+  /// 读取 macOS 系统代理设置（CFNetworkCopySystemProxySettings），返回 "host:port" 或 nil。
+  private static func readSystemHttpProxy() -> String? {
+    guard let unmanaged = CFNetworkCopySystemProxySettings(),
+          let dict = unmanaged.takeRetainedValue() as? [String: Any] else {
+      return nil
+    }
+    if let enabled = dict[kCFNetworkProxiesHTTPSEnable as String] as? Int,
+       enabled == 1,
+       let host = dict[kCFNetworkProxiesHTTPSProxy as String] as? String,
+       let port = dict[kCFNetworkProxiesHTTPSPort as String] as? Int,
+       !host.isEmpty, port > 0 {
+      return "\(host):\(port)"
+    }
+    if let enabled = dict[kCFNetworkProxiesHTTPEnable as String] as? Int,
+       enabled == 1,
+       let host = dict[kCFNetworkProxiesHTTPProxy as String] as? String,
+       let port = dict[kCFNetworkProxiesHTTPPort as String] as? Int,
+       !host.isEmpty, port > 0 {
+      return "\(host):\(port)"
+    }
+    return nil
   }
 }
