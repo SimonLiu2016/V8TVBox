@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/models.dart';
@@ -6,7 +7,7 @@ import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/about_help_dialog.dart';
 
-/// 设置页：本地索引与后台异步采集控制 + 视频源管理（启用/排序/增删/测试）。
+/// 设置页：本地索引与后台异步采集控制 + 外置源与远程订阅 + 视频源管理。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -15,10 +16,22 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  final _subUrlCtrl = TextEditingController();
+  bool _subUrlInitialized = false;
+
+  @override
+  void dispose() {
+    _subUrlCtrl.dispose();
+    super.dispose();
+  }
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final crawler = state.crawler;
+    if (!_subUrlInitialized) {
+      _subUrlCtrl.text = state.subscriptionUrl;
+      _subUrlInitialized = true;
+    }
 
     return ColoredBox(
       color: TVBoxColors.background,
@@ -227,6 +240,164 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
             const SizedBox(height: 28),
+            // 外置源配置与远程订阅卡片（免编译热更新）
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: TVBoxColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: TVBoxColors.divider),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.cloud_sync_outlined,
+                        color: TVBoxColors.accent,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          '外置源配置与远程订阅（免编译热更新）',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (state.syncingSources)
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: TVBoxColors.accent,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '助理 Bot 可直接更新仓库 sources.json 并推送，或直接修改下方本机 sources.json 文件，无需重新编译应用。同步时自动保留你的启用开关与自建源。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: TVBoxColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _subUrlCtrl,
+                          style: const TextStyle(fontSize: 13),
+                          decoration: InputDecoration(
+                            labelText: '远程订阅 URL（留空则关闭自动拉取）',
+                            isDense: true,
+                            filled: true,
+                            fillColor: TVBoxColors.background,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(6),
+                              borderSide: const BorderSide(
+                                color: TVBoxColors.divider,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton(
+                        onPressed: () async {
+                          await state.updateSubscriptionUrl(_subUrlCtrl.text);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('已保存远程订阅地址')),
+                            );
+                          }
+                        },
+                        child: const Text('保存'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        icon: const Icon(Icons.sync_rounded, size: 16),
+                        label: const Text('立即同步订阅源'),
+                        onPressed: state.syncingSources
+                            ? null
+                            : () async {
+                                await state.updateSubscriptionUrl(
+                                  _subUrlCtrl.text,
+                                );
+                                final (ok, msg) = await state
+                                    .syncRemoteSubscription();
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(ok ? '✅ $msg' : '❌ $msg'),
+                                    ),
+                                  );
+                                }
+                              },
+                      ),
+                    ],
+                  ),
+                  if (state.localSourcesPath.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SelectableText(
+                            '本机配置文件：${state.localSourcesPath}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: TVBoxColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton.icon(
+                          icon: const Icon(Icons.copy_rounded, size: 14),
+                          label: const Text('复制路径', style: TextStyle(fontSize: 12)),
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: state.localSourcesPath),
+                            );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('已复制本机 sources.json 路径'),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                        TextButton.icon(
+                          icon: const Icon(Icons.refresh_rounded, size: 15),
+                          label: const Text(
+                            '重载本地文件',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () async {
+                            final (ok, msg) = await state
+                                .reloadLocalSourcesFile();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(ok ? '✅ $msg' : '❌ $msg'),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
             Row(
               children: [
                 const Expanded(

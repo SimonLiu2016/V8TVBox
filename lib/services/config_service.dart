@@ -4,12 +4,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/default_sources.dart';
 import '../models/models.dart';
+import 'source_sync_service.dart';
 
-/// 源配置持久化：默认源清单 + 用户修改。
+/// 源配置持久化：默认源清单 + 用户修改 + 远程订阅地址。
 class ConfigService {
   static const _key = 'tvbox.sources.v1';
   static const _searchHistoryKey = 'tvbox.searchHistory.v1';
   static const _recentPlayKey = 'tvbox.recentPlay.v1';
+  static const _subscriptionUrlKey = 'v8tv.subscriptionUrl.v1';
 
   final SharedPreferences _prefs;
 
@@ -38,6 +40,21 @@ class ConfigService {
       _key,
       jsonEncode(sources.map((s) => s.toJson()).toList()),
     );
+  }
+
+  /// 是否已有历史用户源配置（用于首次迁移至外置 sources.json）。
+  bool hasSavedSources() => _prefs.containsKey(_key);
+
+  /// 远程订阅源 URL（未设置时默认指向仓库 `sources.json`；显式设为空字符串表示关闭）。
+  String loadSubscriptionUrl() {
+    if (!_prefs.containsKey(_subscriptionUrlKey)) {
+      return SourceSyncService.defaultSubscriptionUrl;
+    }
+    return _prefs.getString(_subscriptionUrlKey) ?? '';
+  }
+
+  Future<void> saveSubscriptionUrl(String url) async {
+    await _prefs.setString(_subscriptionUrlKey, url.trim());
   }
 
   /// 搜索历史（最近在前，最多 20 条）。
