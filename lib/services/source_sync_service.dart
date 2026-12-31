@@ -2,12 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../config/default_sources.dart';
 import '../models/models.dart';
+import 'window_service.dart';
 
 /// 源合并结果。
 class SourceMergeResult {
@@ -127,26 +129,15 @@ SourceMergeResult mergeSources({
 /// - 本机 `ApplicationSupport/.../V8TV/sources.json` 持久化与热加载（Bot 直写即可免编译生效）
 /// - 远程订阅 URL 自动/手动同步与智能合并
 class SourceSyncService {
-  static const String defaultSubscriptionUrl =
+  static const String legacyDefaultSubscriptionUrl =
       'https://raw.githubusercontent.com/SimonLiu2016/V8TVBox/main/sources.json';
+  static const String defaultSubscriptionUrl =
+      'https://raw.githubusercontent.com/SimonLiu2016/V8TVBox/refs/heads/main/sources.json';
 
-  final Dio _dio;
+  final Dio? _injectedDio;
   String? _cachedLocalPath;
 
-  SourceSyncService({Dio? dio})
-    : _dio =
-          dio ??
-          Dio(
-            BaseOptions(
-              connectTimeout: const Duration(seconds: 8),
-              receiveTimeout: const Duration(seconds: 8),
-              responseType: ResponseType.plain,
-              headers: const {
-                'User-Agent': 'V8ShiTing/1.0 (macOS)',
-                'Accept': 'application/json, text/plain, */*',
-              },
-            ),
-          );
+  SourceSyncService({Dio? dio}) : _injectedDio = dio;
 
   /// 获取本机外置 `sources.json` 路径（位于应用沙盒 V8TV 数据目录）。
   Future<String> getLocalFilePath() async {
@@ -205,12 +196,59 @@ class SourceSyncService {
     await tmp.rename(path);
   }
 
-  /// 从远程订阅 URL 拉取最新源列表。
+  /// 从远程订阅 URL 拉取最新源列表（macOS 自动感知系统 HTTP/HTTPS 代理，失败自动回退直连）。
   Future<List<Source>> fetchRemoteSources(String url) async {
     final trimmed = url.trim();
     if (trimmed.isEmpty) return const [];
-    final resp = await _dio.get<String>(trimmed);
-    final raw = resp.data ?? '';
-    return parseSourcesJson(raw);
+
+    final dio = _injectedDio ?? await _buildProxyAwareDio();
+    try {
+      final resp = await dio.get<String>(trimmed);
+      final raw = resp.data ?? '';
+      return parseSourcesJson(raw);
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code != null) {
+        throw Exception('HTTP $code（请检查订阅地址是否正确）');
+      }
+      switch (e.type) {
+        case DioExceptionType.connectionTimeout:
+        case DioExceptionType.receiveTimeout:
+        case DioExceptionType.sendTimeout:
+          throw Exception('连接超时（请检查网络或代理状态）');
+        case DioExceptionType.connectionError:
+          throw Exception('网络连接失败（请检查网络或系统代理）');
+        default:
+          throw Exception(e.message ?? '网络请求失败');
+      }
+    }
+  }
+
+  Future<Dio> _buildProxyAwareDio() async {
+    final proxy = await WindowService.getSystemProxy();
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 10),
+        responseType: ResponseType.plain,
+        headers: const {
+          'User-Agent':
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+              'AppleWebKit/537.36 (KHTML, like Gecko) '
+              'Chrome/126.0 Safari/537.36',
+          'Accept': 'application/json, text/plain, */*',
+        },
+      ),
+    );
+    if (proxy != null && proxy.isNotEmpty) {
+      dio.httpClientAdapter = IOHttpClientAdapter(
+        createHttpClient: () {
+          final client = HttpClient();
+          client.findProxy = (_) => 'PROXY $proxy; DIRECT';
+          return client;
+        },
+      );
+    }
+    return dio;
   }
 }

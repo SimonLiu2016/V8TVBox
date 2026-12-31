@@ -45,12 +45,16 @@ class ConfigService {
   /// 是否已有历史用户源配置（用于首次迁移至外置 sources.json）。
   bool hasSavedSources() => _prefs.containsKey(_key);
 
-  /// 远程订阅源 URL（未设置时默认指向仓库 `sources.json`；显式设为空字符串表示关闭）。
+  /// 远程订阅源 URL（未设置时默认指向仓库规范 `refs/heads/main/sources.json`；显式设为空字符串表示关闭）。
   String loadSubscriptionUrl() {
     if (!_prefs.containsKey(_subscriptionUrlKey)) {
       return SourceSyncService.defaultSubscriptionUrl;
     }
-    return _prefs.getString(_subscriptionUrlKey) ?? '';
+    final saved = _prefs.getString(_subscriptionUrlKey) ?? '';
+    if (saved == SourceSyncService.legacyDefaultSubscriptionUrl) {
+      return SourceSyncService.defaultSubscriptionUrl;
+    }
+    return saved;
   }
 
   Future<void> saveSubscriptionUrl(String url) async {
