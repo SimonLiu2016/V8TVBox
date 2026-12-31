@@ -684,13 +684,55 @@ class CatalogDb {
       '''
       SELECT normalized_title, title, type_name, area, year, remarks, actor
       FROM videos
-      WHERE ai_tagged = 0
+      WHERE ai_tagged = 0 AND is_adult = 0
       GROUP BY normalized_title
       ORDER BY updated_at DESC
       LIMIT ?
       ''',
       [limit],
     );
+  }
+
+  /// 用最新本地规则回扫未标注影片，并将已判定为限制级的影片直接标记为已处理，
+  /// 避免将露骨成人标题发送给外部大模型触发内容审核 400。
+  Future<int> prefilterAdultUntagged() async {
+    if (!isOpen) return 0;
+    final rows = await _requireDb.rawQuery(
+      '''
+      SELECT source_id, vod_id, normalized_title, title, type_name, remarks, ai_tags, is_adult
+      FROM videos
+      WHERE ai_tagged = 0
+      ''',
+    );
+    final adultKeys = <String>{};
+    for (final r in rows) {
+      final alreadyAdult = ((r['is_adult'] as num?) ?? 0).toInt() == 1;
+      final matched = alreadyAdult ||
+          AdultContentClassifier.isAdult(
+            title: (r['title'] as String?) ?? '',
+            typeName: (r['type_name'] as String?) ?? '',
+            remarks: (r['remarks'] as String?) ?? '',
+            aiTags: (r['ai_tags'] as String?) ?? '',
+          );
+      if (matched) {
+        final key = (r['normalized_title'] as String?) ?? '';
+        if (key.isNotEmpty) adultKeys.add(key);
+      }
+    }
+    if (adultKeys.isEmpty) return 0;
+    final batch = _requireDb.batch();
+    for (final key in adultKeys) {
+      batch.rawUpdate(
+        '''
+        UPDATE videos
+        SET is_adult = 1, ai_tagged = 1
+        WHERE normalized_title = ?
+        ''',
+        [key],
+      );
+    }
+    await batch.commit(noResult: true);
+    return adultKeys.length;
   }
 
   /// 批量写入 AI 标注结果（按 normalized_title 更新所有源的同片记录）。

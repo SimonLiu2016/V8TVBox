@@ -180,6 +180,31 @@ bool shouldPreferDirect(String baseUrl) {
   return domesticSuffixes.any((s) => host == s || host.endsWith(s));
 }
 
+/// 判断 DioException 是否属于上游大模型内容安全审核拦截（如 HTTP 400 + inappropriate/security/content_filter/data_inspection_failed）。
+bool isContentModerationError(DioException e) {
+  final code = e.response?.statusCode;
+  if (code != 400 && code != 422 && code != 451) return false;
+  final raw = (e.response?.data?.toString() ?? '').toLowerCase();
+  const hints = [
+    'inappropriate',
+    'security reasons',
+    'content_filter',
+    'content filter',
+    'data_inspection_failed',
+    'safety',
+    'moderation',
+    'sensitive',
+    'policy',
+    'violat',
+    'unsafe',
+    '审核',
+    '敏感',
+    '违规',
+    '不适当',
+  ];
+  return hints.any(raw.contains);
+}
+
 /// 解析 AI 模型返回的 JSON 数组（容错剥离 Markdown ```json 代码块与前后说明文字）。
 List<({String key, bool isAdult, List<String> tags})> parseAiTaggingResponse(
   String rawContent,
@@ -374,6 +399,13 @@ class AiTaggingService extends ChangeNotifier {
     notifyListeners();
 
     try {
+      // 先用本地规则跳过已知限制级影片，避免送入上游模型触发内容安全审核 400
+      final skipped = await db.prefilterAdultUntagged();
+      if (skipped > 0) {
+        await refreshStats();
+        onBatchApplied?.call();
+      }
+
       final endpoint = normalizeAiChatEndpoint(provider.baseUrl);
 
       while (!_paused && !_disposed) {
@@ -387,57 +419,12 @@ class AiTaggingService extends ChangeNotifier {
         _statusText = '正在标注（$_taggedCount / $_totalCount · 本批 ${batch.length} 部）…';
         notifyListeners();
 
-        final compactInputs = batch
-            .map(
-              (r) => {
-                'key': r['normalized_title'],
-                'title': r['title'],
-                'type': r['type_name'],
-                'area': r['area'],
-                'year': r['year'],
-                'remarks': r['remarks'],
-              },
-            )
-            .toList();
-
-        final resp = await _requestWithSmartProxy<Map<String, dynamic>>(
+        final combined = await _tagBatchWithSplit(
           provider: provider,
-          action: (dio) => dio.post<Map<String, dynamic>>(
-            endpoint,
-            data: {
-              'model': provider.model.trim(),
-              'temperature': 0.1,
-              'messages': [
-                {
-                  'role': 'system',
-                  'content':
-                      '你是影视分类与标签助手。对输入的每部影片判断是否为18+限制级/成人/伦理内容(is_adult: true/false)，并给出2到4个简短中文语义标签(tags，如"硬核科幻","悬疑烧脑","合家欢","古装仙侠")。严格只输出JSON数组，不要输出任何额外解释，格式：[{"key":"...","is_adult":false,"tags":["标签1","标签2"]}]。',
-                },
-                {'role': 'user', 'content': jsonEncode(compactInputs)},
-              ],
-            },
-          ),
+          endpoint: endpoint,
+          batch: batch,
         );
-
-        final choices = resp.data?['choices'] as List?;
-        final msg = (choices != null && choices.isNotEmpty)
-            ? (choices.first as Map<String, dynamic>)['message']
-                  as Map<String, dynamic>?
-            : null;
-        final content = (msg?['content'] as String?) ?? '';
-        final parsed = parseAiTaggingResponse(content);
-
-        final parsedKeys = parsed.map((e) => e.key).toSet();
-        final combined = [
-          ...parsed,
-          for (final r in batch)
-            if (!parsedKeys.contains(r['normalized_title'] as String))
-              (
-                key: r['normalized_title'] as String,
-                isAdult: false,
-                tags: const <String>[],
-              ),
-        ];
+        if (_paused || _disposed) break;
 
         await db.applyAiTagResults(combined);
         await refreshStats();
@@ -445,11 +432,103 @@ class AiTaggingService extends ChangeNotifier {
 
         await Future<void>.delayed(const Duration(milliseconds: 300));
       }
+    } on DioException catch (e) {
+      _statusText = '标注已暂停：${_friendlyDioError(e)}';
     } catch (e) {
       _statusText = '标注已暂停：$e';
     } finally {
       _running = false;
       if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// 对单批影片执行 AI 标注；若触发上游内容安全审核（HTTP 400），自动二分拆分隔离，
+  /// 定位到具体触发审核的单部影片后将其标记为限制级并继续处理其余影片，不中断任务。
+  Future<List<({String key, bool isAdult, List<String> tags})>>
+  _tagBatchWithSplit({
+    required AiProvider provider,
+    required String endpoint,
+    required List<Map<String, Object?>> batch,
+  }) async {
+    if (batch.isEmpty || _paused || _disposed) return const [];
+
+    final compactInputs = batch
+        .map(
+          (r) => {
+            'key': r['normalized_title'],
+            'title': r['title'],
+            'type': r['type_name'],
+            'area': r['area'],
+            'year': r['year'],
+            'remarks': r['remarks'],
+          },
+        )
+        .toList();
+
+    try {
+      final resp = await _requestWithSmartProxy<Map<String, dynamic>>(
+        provider: provider,
+        action: (dio) => dio.post<Map<String, dynamic>>(
+          endpoint,
+          data: {
+            'model': provider.model.trim(),
+            'temperature': 0.1,
+            'messages': [
+              {
+                'role': 'system',
+                'content':
+                    '你是影视分类与标签助手。对输入的每部影片判断是否为18+限制级/成人/伦理内容(is_adult: true/false)，并给出2到4个简短中文语义标签(tags，如"硬核科幻","悬疑烧脑","合家欢","古装仙侠")。严格只输出JSON数组，不要输出任何额外解释，格式：[{"key":"...","is_adult":false,"tags":["标签1","标签2"]}]。',
+              },
+              {'role': 'user', 'content': jsonEncode(compactInputs)},
+            ],
+          },
+        ),
+      );
+
+      final choices = resp.data?['choices'] as List?;
+      final msg = (choices != null && choices.isNotEmpty)
+          ? (choices.first as Map<String, dynamic>)['message']
+                as Map<String, dynamic>?
+          : null;
+      final content = (msg?['content'] as String?) ?? '';
+      final parsed = parseAiTaggingResponse(content);
+      final parsedKeys = parsed.map((e) => e.key).toSet();
+      return [
+        ...parsed,
+        for (final r in batch)
+          if (!parsedKeys.contains(r['normalized_title'] as String))
+            (
+              key: r['normalized_title'] as String,
+              isAdult: false,
+              tags: const <String>[],
+            ),
+      ];
+    } on DioException catch (e) {
+      if (!isContentModerationError(e)) rethrow;
+
+      // 单部影片仍触发安全审核 → 直接视为限制级信号并跳过，保证整库批量打标不中断
+      if (batch.length == 1) {
+        final key = (batch.first['normalized_title'] as String?) ?? '';
+        return [(key: key, isAdult: true, tags: const ['限制级'])];
+      }
+
+      // 批次包含多部影片 → 二分拆分，仅隔离触发审核的影片，正常影片仍获取完整 AI 标签
+      final mid = batch.length ~/ 2;
+      _statusText =
+          '检测到敏感条目，正在自动拆分隔离（$_taggedCount / $_totalCount · 子批 $mid+${batch.length - mid}）…';
+      if (!_disposed) notifyListeners();
+
+      final left = await _tagBatchWithSplit(
+        provider: provider,
+        endpoint: endpoint,
+        batch: batch.sublist(0, mid),
+      );
+      final right = await _tagBatchWithSplit(
+        provider: provider,
+        endpoint: endpoint,
+        batch: batch.sublist(mid),
+      );
+      return [...left, ...right];
     }
   }
 
@@ -519,6 +598,16 @@ class AiTaggingService extends ChangeNotifier {
   String _friendlyDioError(DioException e) {
     final code = e.response?.statusCode;
     if (code != null) {
+      String? detail;
+      final data = e.response?.data;
+      if (data is Map && data['error'] is Map) {
+        detail = (data['error'] as Map)['message']?.toString().trim();
+      } else if (data is Map && data['message'] != null) {
+        detail = data['message']?.toString().trim();
+      }
+      if (detail != null && detail.isNotEmpty) {
+        return 'HTTP $code：$detail';
+      }
       return 'HTTP $code（请检查 API Key、URL 或模型名称）';
     }
     switch (e.type) {

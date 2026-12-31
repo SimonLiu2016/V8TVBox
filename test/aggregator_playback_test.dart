@@ -667,5 +667,34 @@ high/index.m3u8
       expect(reloaded.activeProvider?.id, 'ai_2');
       expect(reloaded.activeProvider?.name, 'OpenAI');
     });
+
+    test('isContentModerationError 准确识别上游安全审核 400 并排除普通 401/500', () {
+      final req = RequestOptions(path: '/v1/chat/completions');
+      final safety400 = DioException(
+        requestOptions: req,
+        response: Response(
+          requestOptions: req,
+          statusCode: 400,
+          data: {
+            'error': {
+              'message': 'Inappropriate input/output rejected for security reasons',
+              'code': '18',
+            },
+          },
+        ),
+        type: DioExceptionType.badResponse,
+      );
+      final auth401 = DioException(
+        requestOptions: req,
+        response: Response(
+          requestOptions: req,
+          statusCode: 401,
+          data: {'error': {'message': 'Invalid API key'}},
+        ),
+        type: DioExceptionType.badResponse,
+      );
+      expect(isContentModerationError(safety400), isTrue);
+      expect(isContentModerationError(auth401), isFalse);
+    });
   });
 }
