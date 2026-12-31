@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 
+import 'adult_classifier.dart';
 import 'catalog_db.dart';
 import 'window_service.dart';
 
@@ -494,22 +495,40 @@ class AiTaggingService extends ChangeNotifier {
       final parsed = parseAiTaggingResponse(content);
       final parsedKeys = parsed.map((e) => e.key).toSet();
       return [
-        ...parsed,
+        ...parsed.map(
+          (e) => e.tags.isNotEmpty
+              ? e
+              : (
+                  key: e.key,
+                  isAdult: e.isAdult,
+                  tags: e.isAdult ? const ['成人', '限制级'] : const ['影视'],
+                ),
+        ),
         for (final r in batch)
           if (!parsedKeys.contains(r['normalized_title'] as String))
             (
               key: r['normalized_title'] as String,
               isAdult: false,
-              tags: const <String>[],
+              tags: AdultContentClassifier.generateLocalFallbackTags(
+                typeName: (r['type_name'] as String?) ?? '',
+                area: (r['area'] as String?) ?? '',
+                year: (r['year'] as String?) ?? '',
+              ),
             ),
       ];
     } on DioException catch (e) {
       if (!isContentModerationError(e)) rethrow;
 
-      // 单部影片仍触发安全审核 → 直接视为限制级信号并跳过，保证整库批量打标不中断
+      // 单部影片仍触发安全审核 → 直接视为限制级信号并生成本地标签，保证每部影片都有标签且不中断任务
       if (batch.length == 1) {
-        final key = (batch.first['normalized_title'] as String?) ?? '';
-        return [(key: key, isAdult: true, tags: const ['限制级'])];
+        final r = batch.first;
+        final key = (r['normalized_title'] as String?) ?? '';
+        final tags = AdultContentClassifier.generateLocalAdultTags(
+          title: (r['title'] as String?) ?? '',
+          typeName: (r['type_name'] as String?) ?? '',
+          area: (r['area'] as String?) ?? '',
+        );
+        return [(key: key, isAdult: true, tags: tags)];
       }
 
       // 批次包含多部影片 → 二分拆分，仅隔离触发审核的影片，正常影片仍获取完整 AI 标签

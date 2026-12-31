@@ -693,46 +693,59 @@ class CatalogDb {
     );
   }
 
-  /// 用最新本地规则回扫未标注影片，并将已判定为限制级的影片直接标记为已处理，
-  /// 避免将露骨成人标题发送给外部大模型触发内容审核 400。
+  /// 用最新本地规则回扫未标注影片（以及已标记限制级但标签为空的存量影片），
+  /// 自动写入本地语义标签并标记为已处理，避免将露骨标题发送给外部大模型触发内容审核 400。
   Future<int> prefilterAdultUntagged() async {
     if (!isOpen) return 0;
     final rows = await _requireDb.rawQuery(
       '''
-      SELECT source_id, vod_id, normalized_title, title, type_name, remarks, ai_tags, is_adult
+      SELECT normalized_title, title, type_name, area, remarks, ai_tags, is_adult
       FROM videos
-      WHERE ai_tagged = 0
+      WHERE ai_tagged = 0 OR (is_adult = 1 AND (ai_tags IS NULL OR ai_tags = ''))
       ''',
     );
-    final adultKeys = <String>{};
+    final adultTagMap = <String, String>{};
     for (final r in rows) {
       final alreadyAdult = ((r['is_adult'] as num?) ?? 0).toInt() == 1;
+      final title = (r['title'] as String?) ?? '';
+      final typeName = (r['type_name'] as String?) ?? '';
+      final area = (r['area'] as String?) ?? '';
+      final remarks = (r['remarks'] as String?) ?? '';
+      final aiTags = (r['ai_tags'] as String?) ?? '';
       final matched = alreadyAdult ||
           AdultContentClassifier.isAdult(
-            title: (r['title'] as String?) ?? '',
-            typeName: (r['type_name'] as String?) ?? '',
-            remarks: (r['remarks'] as String?) ?? '',
-            aiTags: (r['ai_tags'] as String?) ?? '',
+            title: title,
+            typeName: typeName,
+            remarks: remarks,
+            aiTags: aiTags,
           );
       if (matched) {
         final key = (r['normalized_title'] as String?) ?? '';
-        if (key.isNotEmpty) adultKeys.add(key);
+        if (key.isNotEmpty && !adultTagMap.containsKey(key)) {
+          adultTagMap[key] = AdultContentClassifier.generateLocalAdultTags(
+            title: title,
+            typeName: typeName,
+            area: area,
+          ).join(',');
+        }
       }
     }
-    if (adultKeys.isEmpty) return 0;
+    if (adultTagMap.isEmpty) return 0;
     final batch = _requireDb.batch();
-    for (final key in adultKeys) {
+    for (final entry in adultTagMap.entries) {
       batch.rawUpdate(
         '''
         UPDATE videos
-        SET is_adult = 1, ai_tagged = 1
+        SET is_adult = 1,
+            ai_tagged = 1,
+            ai_tags = CASE WHEN ai_tags IS NULL OR ai_tags = '' THEN ? ELSE ai_tags END
         WHERE normalized_title = ?
         ''',
-        [key],
+        [entry.value, entry.key],
       );
     }
     await batch.commit(noResult: true);
-    return adultKeys.length;
+    return adultTagMap.length;
   }
 
   /// 批量写入 AI 标注结果（按 normalized_title 更新所有源的同片记录）。

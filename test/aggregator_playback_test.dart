@@ -696,5 +696,21 @@ high/index.m3u8
       expect(isContentModerationError(safety400), isTrue);
       expect(isContentModerationError(auth401), isFalse);
     });
+
+    test('本地限制级与兜底标签生成确保每部影片都有非空标签', () {
+      final adultTags = AdultContentClassifier.generateLocalAdultTags(
+        title: '某片',
+        typeName: '日本伦理',
+        area: '日本',
+      );
+      expect(adultTags, containsAll(['成人', '限制级', '伦理', '日韩']));
+
+      final fallbackTags = AdultContentClassifier.generateLocalFallbackTags(
+        typeName: '动作片',
+        area: '香港',
+        year: '2025',
+      );
+      expect(fallbackTags, ['动作片', '香港', '2025年']);
+    });
   });
 }

@@ -113,4 +113,49 @@ class AdultContentClassifier {
 
     return false;
   }
+
+  /// 为本地识别或安全审核隔离的限制级影片生成规范本地标签（不为空，便于关闭儿童保护后展示与检索）。
+  static List<String> generateLocalAdultTags({
+    required String title,
+    required String typeName,
+    String area = '',
+  }) {
+    final text = '$typeName $title $area'.toLowerCase();
+    final tags = <String>['成人', '限制级'];
+    void addIf(bool cond, String tag) {
+      if (cond && !tags.contains(tag)) tags.add(tag);
+    }
+
+    addIf(text.contains('伦理'), '伦理');
+    addIf(text.contains('里番') || text.contains('动漫') || text.contains('动画'), '里番');
+    addIf(text.contains('福利') || text.contains('写真'), '福利');
+    addIf(text.contains('三级'), '三级');
+    addIf(text.contains('情色'), '情色');
+    if (tags.length < 4) {
+      addIf(text.contains('日本') || text.contains('日韩') || text.contains('韩国'), '日韩');
+      addIf(text.contains('港台') || text.contains('香港') || text.contains('台湾'), '港台');
+      addIf(text.contains('欧美') || text.contains('美国'), '欧美');
+      addIf(text.contains('大陆') || text.contains('国产') || text.contains('中国'), '国产');
+    }
+    return tags.take(4).toList();
+  }
+
+  /// 当 AI 单批偶发漏返回某部普通影片时，根据分类与地区生成本地兜底标签，确保每部影片都有标签。
+  static List<String> generateLocalFallbackTags({
+    required String typeName,
+    String area = '',
+    String year = '',
+  }) {
+    final tags = <String>[];
+    final t = typeName.trim();
+    if (t.isNotEmpty) tags.add(t);
+    final a = area.trim();
+    if (a.isNotEmpty && !tags.contains(a)) tags.add(a);
+    final y = year.trim();
+    if (y.length == 4 && int.tryParse(y) != null) {
+      tags.add('$y年');
+    }
+    if (tags.isEmpty) tags.add('影视');
+    return tags.take(3).toList();
+  }
 }
