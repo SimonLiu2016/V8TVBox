@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-31 19:54",
+  "updatedAt": "2026-12-31 20:07",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -779,6 +779,216 @@
       "name": "360zy1.com",
       "api": "https://360zy1.com/api.php/provide/vod",
       "priority": 111,
+      "enabled": true
+    },
+    {
+      "id": "101.201.171.207:802",
+      "name": "101.201.171.207:802",
+      "api": "http://101.201.171.207:802/api.php/provide/vod",
+      "priority": 112,
+      "enabled": true
+    },
+    {
+      "id": "ffzy.tv",
+      "name": "ffzy.tv",
+      "api": "http://ffzy.tv/api.php/provide/vod",
+      "priority": 113,
+      "enabled": true
+    },
+    {
+      "id": "ffzy3.tv",
+      "name": "ffzy3.tv",
+      "api": "http://ffzy3.tv/api.php/provide/vod",
+      "priority": 114,
+      "enabled": true
+    },
+    {
+      "id": "ffzy4.tv",
+      "name": "ffzy4.tv",
+      "api": "http://ffzy4.tv/api.php/provide/vod",
+      "priority": 115,
+      "enabled": true
+    },
+    {
+      "id": "cmov.cn",
+      "name": "cmov.cn",
+      "api": "http://www.cmov.cn/api.php/provide/vod",
+      "priority": 116,
+      "enabled": true
+    },
+    {
+      "id": "www.ffzy.tv",
+      "name": "www.ffzy.tv",
+      "api": "http://www.ffzy.tv/api.php/provide/vod",
+      "priority": 117,
+      "enabled": true
+    },
+    {
+      "id": "www.lzzy.tv",
+      "name": "www.lzzy.tv",
+      "api": "http://www.lzzy.tv/api.php/provide/vod",
+      "priority": 118,
+      "enabled": true
+    },
+    {
+      "id": "www.zitv.cc",
+      "name": "www.zitv.cc",
+      "api": "http://www.zitv.cc/api.php/provide/vod",
+      "priority": 119,
+      "enabled": true
+    },
+    {
+      "id": "360zy.net",
+      "name": "360zy.net",
+      "api": "https://360zy.net/api.php/provide/vod",
+      "priority": 120,
+      "enabled": true
+    },
+    {
+      "id": "api.apiyhzy.com",
+      "name": "api.apiyhzy.com",
+      "api": "https://api.apiyhzy.com/api.php/provide/vod",
+      "priority": 121,
+      "enabled": true
+    },
+    {
+      "id": "api.changzhang.tv",
+      "name": "api.changzhang.tv",
+      "api": "https://api.changzhang.tv/api.php/provide/vod",
+      "priority": 122,
+      "enabled": true
+    },
+    {
+      "id": "api.ddapi.cc",
+      "name": "api.ddapi.cc",
+      "api": "https://api.ddapi.cc/api.php/provide/vod",
+      "priority": 123,
+      "enabled": true
+    },
+    {
+      "id": "api.heiapi.cc",
+      "name": "api.heiapi.cc",
+      "api": "https://api.heiapi.cc/api.php/provide/vod",
+      "priority": 124,
+      "enabled": true
+    },
+    {
+      "id": "api.huosuapi.cc",
+      "name": "api.huosuapi.cc",
+      "api": "https://api.huosuapi.cc/api.php/provide/vod",
+      "priority": 125,
+      "enabled": true
+    },
+    {
+      "id": "api.juliang.live",
+      "name": "api.juliang.live",
+      "api": "https://api.juliang.live/api/provide/vod",
+      "priority": 126,
+      "enabled": true
+    },
+    {
+      "id": "api.wujinapi.cc",
+      "name": "api.wujinapi.cc",
+      "api": "https://api.wujinapi.cc/api.php/provide/vod",
+      "priority": 127,
+      "enabled": true
+    },
+    {
+      "id": "api.wujinapi.com",
+      "name": "api.wujinapi.com",
+      "api": "https://api.wujinapi.com/api.php/provide/vod",
+      "priority": 128,
+      "enabled": true
+    },
+    {
+      "id": "api.wujinapi.net",
+      "name": "api.wujinapi.net",
+      "api": "https://api.wujinapi.net/api.php/provide/vod",
+      "priority": 129,
+      "enabled": true
+    },
+    {
+      "id": "api.zeqaht.com",
+      "name": "api.zeqaht.com",
+      "api": "https://api.zeqaht.com/api.php/provide/vod",
+      "priority": 130,
+      "enabled": true
+    },
+    {
+      "id": "bfzy2.tv",
+      "name": "bfzy2.tv",
+      "api": "https://bfzy2.tv/api.php/provide/vod",
+      "priority": 131,
+      "enabled": true
+    },
+    {
+      "id": "bycj.rytvapi.com",
+      "name": "bycj.rytvapi.com",
+      "api": "https://bycj.rytvapi.com/api.php/provide/vod",
+      "priority": 132,
+      "enabled": true
+    },
+    {
+      "id": "jp.69mzf.cn",
+      "name": "jp.69mzf.cn",
+      "api": "https://jp.69mzf.cn/api.php/provide/vod",
+      "priority": 133,
+      "enabled": true
+    },
+    {
+      "id": "mujiziyuan07.com",
+      "name": "mujiziyuan07.com",
+      "api": "https://mujiziyuan07.com/api.php/provide/vod",
+      "priority": 134,
+      "enabled": true
+    },
+    {
+      "id": "qp.69mini.com",
+      "name": "qp.69mini.com",
+      "api": "https://qp.69mini.com/api.php/provide/vod",
+      "priority": 135,
+      "enabled": true
+    },
+    {
+      "id": "tyyszy1.com",
+      "name": "tyyszy1.com",
+      "api": "https://tyyszy1.com/api.php/provide/vod",
+      "priority": 136,
+      "enabled": true
+    },
+    {
+      "id": "tyyszy3.com",
+      "name": "tyyszy3.com",
+      "api": "https://tyyszy3.com/api.php/provide/vod",
+      "priority": 137,
+      "enabled": true
+    },
+    {
+      "id": "tyyszy4.com",
+      "name": "tyyszy4.com",
+      "api": "https://tyyszy4.com/api.php/provide/vod",
+      "priority": 138,
+      "enabled": true
+    },
+    {
+      "id": "tyyszy5.com",
+      "name": "tyyszy5.com",
+      "api": "https://tyyszy5.com/api.php/provide/vod",
+      "priority": 139,
+      "enabled": true
+    },
+    {
+      "id": "www.suboziyuan.net",
+      "name": "www.suboziyuan.net",
+      "api": "https://www.suboziyuan.net/api.php/provide/vod",
+      "priority": 140,
+      "enabled": true
+    },
+    {
+      "id": "zuida.xyz",
+      "name": "zuida.xyz",
+      "api": "https://zuida.xyz/api.php/provide/vod",
+      "priority": 141,
       "enabled": true
     }
   ]
