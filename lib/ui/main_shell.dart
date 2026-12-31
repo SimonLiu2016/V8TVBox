@@ -12,6 +12,7 @@ import 'home/home_page.dart';
 import 'library/downloads_page.dart';
 import 'library/my_list_page.dart';
 import 'settings/settings_page.dart';
+import 'widgets/about_help_dialog.dart';
 
 /// 全局 Navigator 的 GlobalKey，供非 context 跳转使用。
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -163,12 +164,12 @@ class _TopNav extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'TV',
+                      '视听',
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: 22,
+                        fontSize: 19,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: 1.0,
+                        letterSpacing: 1.2,
                       ),
                     ),
                   ],
@@ -252,6 +253,14 @@ class _TopNav extends StatelessWidget {
               tooltip: '本地索引与视频源设置',
               active: index == 8,
               onTap: () => onSelect(8),
+            ),
+            const SizedBox(width: 6),
+            // 帮助与关于入口
+            _NavIconButton(
+              icon: Icons.help_outline_rounded,
+              tooltip: '关于 V8 视听与使用帮助',
+              active: false,
+              onTap: () => showAboutHelpDialog(context),
             ),
           ],
         ),

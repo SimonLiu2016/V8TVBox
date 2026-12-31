@@ -196,7 +196,20 @@ class CatalogDb {
 
     _db = await openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          for (final col in ['actor', 'director', 'lang']) {
+            try {
+              await db.execute(
+                "ALTER TABLE videos ADD COLUMN $col TEXT NOT NULL DEFAULT ''",
+              );
+            } catch (_) {
+              // 列已存在时忽略
+            }
+          }
+        }
+      },
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE videos (
@@ -214,6 +227,9 @@ class CatalogDb {
             area TEXT NOT NULL DEFAULT '',
             rating TEXT NOT NULL DEFAULT '',
             vod_time TEXT NOT NULL DEFAULT '',
+            actor TEXT NOT NULL DEFAULT '',
+            director TEXT NOT NULL DEFAULT '',
+            lang TEXT NOT NULL DEFAULT '',
             updated_at INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (source_id, vod_id)
           )
@@ -324,6 +340,9 @@ class CatalogDb {
         'area': v.area,
         'rating': v.rating,
         'vod_time': v.vodTime,
+        'actor': v.actor,
+        'director': v.director,
+        'lang': v.lang,
         'updated_at': now,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
@@ -389,9 +408,18 @@ class CatalogDb {
       final pattern = '%$q%';
       final normPattern = '%${normalizeTitle(q)}%';
       whereParts.add(
-        '(title LIKE ? OR normalized_title LIKE ? OR type_name LIKE ? OR area LIKE ?)',
+        '(title LIKE ? OR normalized_title LIKE ? OR type_name LIKE ? '
+        'OR area LIKE ? OR actor LIKE ? OR director LIKE ? OR lang LIKE ?)',
       );
-      args.addAll([pattern, normPattern, pattern, pattern]);
+      args.addAll([
+        pattern,
+        normPattern,
+        pattern,
+        pattern,
+        pattern,
+        pattern,
+        pattern,
+      ]);
     }
 
     if (filter.categoryGroup.isNotEmpty) {
@@ -400,6 +428,17 @@ class CatalogDb {
       } else {
         whereParts.add('category_group = ?');
         args.add(filter.categoryGroup);
+      }
+    }
+
+    if (filter.genre.isNotEmpty) {
+      final kws = SearchFilter.genreKeywords(filter.genre);
+      if (kws.isNotEmpty) {
+        final clauses = kws.map((_) => 'type_name LIKE ?').join(' OR ');
+        whereParts.add('($clauses)');
+        for (final k in kws) {
+          args.add('%$k%');
+        }
       }
     }
 
@@ -421,7 +460,7 @@ class CatalogDb {
             "area != '' AND area NOT LIKE '%大陆%' AND area NOT LIKE '%内地%' "
             "AND area != '中国' AND area NOT LIKE '%香港%' AND area NOT LIKE '%台湾%' "
             "AND area NOT LIKE '%美国%' AND area NOT LIKE '%日本%' AND area NOT LIKE '%韩国%' "
-            "AND area NOT LIKE '%英国%' AND area NOT LIKE '%泰国%'",
+            "AND area NOT LIKE '%英国%' AND area NOT LIKE '%泰国%' AND area NOT LIKE '%法国%'",
           );
           break;
         default:
@@ -453,19 +492,56 @@ class CatalogDb {
       }
     }
 
-    final orderClause = q.isNotEmpty
-        ? '''
+    if (filter.status.isNotEmpty) {
+      switch (filter.status) {
+        case 'completed':
+          whereParts.add(
+            "(remarks LIKE '%全集%' OR remarks LIKE '%完结%' OR remarks LIKE '%正片%')",
+          );
+          break;
+        case 'ongoing':
+          whereParts.add(
+            "(remarks LIKE '%更新%' AND remarks NOT LIKE '%全集%' AND remarks NOT LIKE '%完结%')",
+          );
+          break;
+        case 'hd':
+          whereParts.add(
+            "(LOWER(remarks) LIKE '%hd%' OR remarks LIKE '%高清%' OR LOWER(remarks) LIKE '%4k%' OR remarks LIKE '%蓝光%' OR remarks LIKE '%1080%')",
+          );
+          break;
+        case 'cn':
+          whereParts.add(
+            "(remarks LIKE '%中字%' OR remarks LIKE '%国语%' OR remarks LIKE '%中文%')",
+          );
+          break;
+      }
+    }
+
+    if (filter.minRating > 0) {
+      whereParts.add('CAST(rating AS REAL) >= ?');
+      args.add(filter.minRating);
+    }
+
+    final String orderClause;
+    if (filter.sortBy == 'rating') {
+      orderClause =
+          'ORDER BY CAST(rating AS REAL) DESC, (CASE WHEN poster != \'\' THEN 1 ELSE 0 END) DESC, vod_time DESC';
+    } else if (filter.sortBy == 'year') {
+      orderClause =
+          'ORDER BY CAST(year AS INTEGER) DESC, (CASE WHEN poster != \'\' THEN 1 ELSE 0 END) DESC, vod_time DESC';
+    } else if (q.isNotEmpty) {
+      orderClause = '''
           ORDER BY (CASE WHEN title = ? THEN 0 WHEN title LIKE ? THEN 1 ELSE 2 END),
                    (CASE WHEN poster != '' THEN 1 ELSE 0 END) DESC,
                    vod_time DESC
-          '''
-        : '''
+          ''';
+      args.addAll([q, '$q%']);
+    } else {
+      orderClause = '''
           ORDER BY (CASE WHEN poster != '' THEN 1 ELSE 0 END) DESC,
                    vod_time DESC,
                    updated_at DESC
           ''';
-    if (q.isNotEmpty) {
-      args.addAll([q, '$q%']);
     }
 
     final rows = await _requireDb.rawQuery(
@@ -538,6 +614,9 @@ class CatalogDb {
       rating: (r['rating'] as String?) ?? '',
       sourceId: (r['source_id'] as String?) ?? '',
       vodTime: (r['vod_time'] as String?) ?? '',
+      actor: (r['actor'] as String?) ?? '',
+      director: (r['director'] as String?) ?? '',
+      lang: (r['lang'] as String?) ?? '',
     );
   }
 

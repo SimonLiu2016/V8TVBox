@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
+import '../widgets/about_help_dialog.dart';
 
 /// 设置页：本地索引与后台异步采集控制 + 视频源管理（启用/排序/增删/测试）。
 class SettingsPage extends StatefulWidget {
@@ -174,6 +175,53 @@ class _SettingsPageState extends State<SettingsPage> {
                         );
                       }
                     },
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            // 关于 V8 视听与帮助卡片
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: TVBoxColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: TVBoxColors.divider),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.info_outline_rounded,
+                    color: TVBoxColors.accent,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '关于 V8 视听与使用帮助',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          '作者：Simon · Copyright © 2026 Simon. All rights reserved.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: TVBoxColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.help_outline_rounded, size: 16),
+                    label: const Text('查看帮助与版本'),
+                    onPressed: () => showAboutHelpDialog(context),
                   ),
                 ],
               ),

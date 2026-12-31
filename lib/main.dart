@@ -52,7 +52,7 @@ class _TvBoxAppState extends State<TvBoxApp> {
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return MaterialApp(
-            title: 'V8TV',
+            title: 'V8 视听',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.dark(),
             home: Scaffold(
@@ -102,7 +102,7 @@ class _TvBoxAppState extends State<TvBoxApp> {
         }
         if (!snapshot.hasData) {
           return MaterialApp(
-            title: 'V8TV',
+            title: 'V8 视听',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.dark(),
             home: const Scaffold(
@@ -120,7 +120,7 @@ class _TvBoxAppState extends State<TvBoxApp> {
             ChangeNotifierProvider.value(value: playbackStore),
           ],
           child: MaterialApp(
-            title: 'V8TV',
+            title: 'V8 视听',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.dark(),
             navigatorKey: navigatorKey,
@@ -214,7 +214,7 @@ class _PlayerWindowAppState extends State<PlayerWindowApp> {
 
     if (store == null || payload == null) {
       return MaterialApp(
-        title: 'V8TV 播放器',
+        title: 'V8 视听 播放器',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.dark(),
         home: const Scaffold(
@@ -229,7 +229,7 @@ class _PlayerWindowAppState extends State<PlayerWindowApp> {
     return ChangeNotifierProvider.value(
       value: store,
       child: MaterialApp(
-        title: '${payload.detail.title} - V8TV',
+        title: '${payload.detail.title} - V8 视听',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.dark(),
         home: PlayerPage(

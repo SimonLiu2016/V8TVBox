@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# V8TV（V8TVBox）一键发布脚本
+# V8 视听（V8TVBox）一键发布脚本
 #
 # 流程：preflight → version → 门禁(analyze/test) → build(release) → package(DMG)
 #      → deploy(/Applications) → commit(版本/CHANGELOG) → tag → push → GitHub Release
@@ -67,7 +67,7 @@ die()  { echo -e "\n${RED}✗ 中止@[$1]${NC} $2" >&2; exit 1; }
 
 usage() {
   cat << EOF
-V8TV 一键发布脚本
+V8 视听 一键发布脚本
 
 用法:
   ./scripts/release.sh [options] [VERSION] [-y]
@@ -428,7 +428,7 @@ package_dmg() {
     # 注意：staging 里不要预先放 Applications 软链——create-dmg 的
     # --app-drop-link 会自己在挂载卷里创建它，预放会导致 "File exists" 失败。
     if timeout 60 create-dmg \
-        --volname "V8TV ${TARGET_VERSION}" \
+        --volname "V8 视听 ${TARGET_VERSION}" \
         --window-pos 200 120 --window-size 660 420 \
         --icon-size 100 \
         --icon "${APP_NAME}.app" 160 190 \
@@ -454,7 +454,7 @@ package_dmg() {
   if [[ "${made}" == false ]]; then
     info "hdiutil create -srcfolder ..."
     ln -s "${app_link}" "${staging}/Applications"
-    hdiutil create -srcfolder "${staging}" -volname "V8TV ${TARGET_VERSION}" \
+    hdiutil create -srcfolder "${staging}" -volname "V8 视听 ${TARGET_VERSION}" \
       -format UDZO -ov "${dmg}" > /tmp/tvbox_release_hdiutil.log 2>&1 \
       || { tail -n 20 /tmp/tvbox_release_hdiutil.log >&2; die package "DMG 创建失败"; }
     ok "hdiutil 完成"
@@ -733,12 +733,12 @@ create_release() {
 
   local out
   if out="$(gh release create "${TAG_NAME}" "${assets[@]}" \
-      --title "V8TV ${TAG_NAME}" --notes-file "${NOTES_FILE}" --verify-tag 2>&1)"; then
+      --title "V8 视听 ${TAG_NAME}" --notes-file "${NOTES_FILE}" --verify-tag 2>&1)"; then
     ok "Release 已创建: ${out}"
     RELEASE_URL="${out}"
   else
     warn "gh release create 失败: ${out}"
-    echo -e "  可稍后手工执行: gh release create ${TAG_NAME} ${assets[*]} --title \"V8TV ${TAG_NAME}\" --notes-file ${NOTES_FILE}" >&2
+    echo -e "  可稍后手工执行: gh release create ${TAG_NAME} ${assets[*]} --title \"V8 视听 ${TAG_NAME}\" --notes-file ${NOTES_FILE}" >&2
   fi
 }
 
