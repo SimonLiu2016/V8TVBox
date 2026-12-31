@@ -2,8 +2,8 @@ import '../models/models.dart';
 
 /// 内置默认视频源清单。
 ///
-/// 来源：仓库 `dongguaTV-视频源清单.md`（2026-12-30 验证）。
-/// ✅ 可用 26 个；⚠️ 存疑 1 个（p2100，默认禁用）；❌ 已失效 6 个不收录。
+/// 来源：仓库 `视频源清单.md`（2026-12-31 验证）。
+/// ✅ 可用 41 个；⚠️ 存疑 1 个（p2100，默认禁用）；❌ 已失效源不收录。
 class DefaultSources {
   static const List<Source> all = [
     Source(
@@ -172,6 +172,92 @@ class DefaultSources {
       priority: 27,
       enabled: false,
       remark: '疑似 WAF 拦截，默认禁用',
+    ),
+    // 2026-12-31 GitHub 扫描新增（可用，来源：视频源清单.md）
+    Source(
+      id: 'sony',
+      name: '索尼资源',
+      api: 'https://suoniapi.com/api.php/provide/vod',
+      priority: 28,
+    ),
+    Source(
+      id: 'kuaiche',
+      name: '快车资源',
+      api: 'https://caiji.kuaichezy.org/api.php/provide/vod',
+      priority: 29,
+    ),
+    Source(
+      id: 'shandian',
+      name: '闪电资源',
+      api: 'https://sdzyapi.com/api.php/provide/vod',
+      priority: 30,
+    ),
+    Source(
+      id: 'niuniu',
+      name: '牛牛资源',
+      api: 'https://api.niuniuzy.me/api.php/provide/vod',
+      priority: 31,
+    ),
+    Source(
+      id: 'yaya',
+      name: '丫丫资源',
+      api: 'https://cj.yayazy.net/api.php/provide/vod',
+      priority: 32,
+    ),
+    Source(
+      id: 'okzy',
+      name: 'OK资源',
+      api: 'https://api.okzyw.net/api.php/provide/vod',
+      priority: 33,
+    ),
+    Source(
+      id: 'feifei',
+      name: '飞飞资源',
+      api: 'https://ffzy5.tv/api.php/provide/vod',
+      priority: 34,
+    ),
+    Source(
+      id: 'dazhong',
+      name: '大众资源',
+      api: 'https://cdn.dzzyapi.com/api.php/provide/vod',
+      priority: 35,
+    ),
+    Source(
+      id: 'wushuiyin',
+      name: '无水印资源',
+      api: 'https://api.wsyzy.net/api.php/provide/vod',
+      priority: 36,
+    ),
+    Source(
+      id: 'baihua',
+      name: '百花资源',
+      api: 'https://bhziyuan.com/api.php/provide/vod',
+      priority: 37,
+    ),
+    Source(
+      id: 'yuenan',
+      name: '越南资源',
+      api: 'https://api.vnzyz.com/api.php/provide/vod',
+      priority: 38,
+    ),
+    Source(
+      id: 'xinjipin',
+      name: '新极品',
+      api: 'https://jipinvip1.com/api.php/provide/vod',
+      priority: 39,
+    ),
+    Source(
+      id: 'fanqie',
+      name: '番茄资源',
+      api: 'https://fqzy.me/api.php/provide/vod',
+      priority: 40,
+    ),
+    // 2026-12-31 恢复（昨日 502，今日可用，来源：视频源清单.md）
+    Source(
+      id: 'bdzy',
+      name: '百度资源',
+      api: 'https://api.apibdzy.com/api.php/provide/vod',
+      priority: 41,
     ),
   ];
 }
