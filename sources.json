@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-31 17:08",
+  "updatedAt": "2026-12-31 19:54",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -576,6 +576,209 @@
       "name": "木子资源",
       "api": "https://mujiziyuan00.com/api.php/provide/vod",
       "priority": 82,
+      "enabled": true
+    },
+    {
+      "id": "ty_tyyszy5_com",
+      "name": "ty.tyyszy5.com",
+      "api": "https://ty.tyyszy5.com/api.php/provide/vod",
+      "priority": 83,
+      "enabled": true
+    },
+    {
+      "id": "lzizy_net",
+      "name": "lzizy.net",
+      "api": "http://lzizy.net/api.php/provide/vod",
+      "priority": 84,
+      "enabled": true
+    },
+    {
+      "id": "cms_123jx_vip",
+      "name": "cms.123jx.vip",
+      "api": "https://cms.123jx.vip/api.php/provide/vod",
+      "priority": 85,
+      "enabled": true
+    },
+    {
+      "id": "360zy2_com",
+      "name": "360zy2.com",
+      "api": "https://360zy2.com/api.php/provide/vod",
+      "priority": 86,
+      "enabled": true
+    },
+    {
+      "id": "360zy3_com",
+      "name": "360zy3.com",
+      "api": "https://360zy3.com/api.php/provide/vod",
+      "priority": 87,
+      "enabled": true
+    },
+    {
+      "id": "jinyingzy_com",
+      "name": "jinyingzy.com",
+      "api": "http://jinyingzy.com/provide/vod",
+      "priority": 88,
+      "enabled": true
+    },
+    {
+      "id": "360zy4_com",
+      "name": "360zy4.com",
+      "api": "https://360zy4.com/api.php/provide/vod",
+      "priority": 89,
+      "enabled": true
+    },
+    {
+      "id": "360zy9_com",
+      "name": "360zy9.com",
+      "api": "https://360zy9.com/api.php/provide/vod",
+      "priority": 90,
+      "enabled": true
+    },
+    {
+      "id": "dyttzy5_tv",
+      "name": "dyttzy5.tv",
+      "api": "http://dyttzy5.tv/api.php/provide/vod/from/dyttm3u8/at/m3u8",
+      "priority": 91,
+      "enabled": true
+    },
+    {
+      "id": "360zy5_com",
+      "name": "360zy5.com",
+      "api": "https://360zy5.com/api.php/provide/vod",
+      "priority": 92,
+      "enabled": true
+    },
+    {
+      "id": "360zy8_com",
+      "name": "360zy8.com",
+      "api": "https://360zy8.com/api.php/provide/vod",
+      "priority": 93,
+      "enabled": true
+    },
+    {
+      "id": "lzizy8_com",
+      "name": "lzizy8.com",
+      "api": "https://lzizy8.com/api.php/provide/vod",
+      "priority": 94,
+      "enabled": true
+    },
+    {
+      "id": "apibfzy_com",
+      "name": "apibfzy.com",
+      "api": "https://apibfzy.com/api.php/provide/vod",
+      "priority": 95,
+      "enabled": true
+    },
+    {
+      "id": "dzzy_com",
+      "name": "dzzy.com",
+      "api": "https://dzzy.com/api.php/provide/vod",
+      "priority": 96,
+      "enabled": true
+    },
+    {
+      "id": "360zy6_com",
+      "name": "360zy6.com",
+      "api": "https://360zy6.com/api.php/provide/vod",
+      "priority": 97,
+      "enabled": true
+    },
+    {
+      "id": "lzizy3_com",
+      "name": "lzizy3.com",
+      "api": "https://lzizy3.com/api.php/provide/vod",
+      "priority": 98,
+      "enabled": true
+    },
+    {
+      "id": "lzizy4_com",
+      "name": "lzizy4.com",
+      "api": "https://lzizy4.com/api.php/provide/vod",
+      "priority": 99,
+      "enabled": true
+    },
+    {
+      "id": "dyttzy_tv",
+      "name": "dyttzy.tv",
+      "api": "https://dyttzy.tv/api.php/provide/vod",
+      "priority": 100,
+      "enabled": true
+    },
+    {
+      "id": "ww96_taiee_xyz",
+      "name": "ww96.taiee.xyz",
+      "api": "https://ww96.taiee.xyz/api.php/provide/vod",
+      "priority": 101,
+      "enabled": true
+    },
+    {
+      "id": "lzizy2_com",
+      "name": "lzizy2.com",
+      "api": "https://lzizy2.com/api.php/provide/vod",
+      "priority": 102,
+      "enabled": true
+    },
+    {
+      "id": "huyazy_net",
+      "name": "huyazy.net",
+      "api": "https://huyazy.net/api.php/provide/vod",
+      "priority": 103,
+      "enabled": true
+    },
+    {
+      "id": "yonghu_ffzyapi8_com",
+      "name": "yonghu.ffzyapi8.com",
+      "api": "https://yonghu.ffzyapi8.com/api.php/provide/vod",
+      "priority": 104,
+      "enabled": true
+    },
+    {
+      "id": "niuniuzy6_com",
+      "name": "niuniuzy6.com",
+      "api": "https://niuniuzy6.com/api.php/provide/vod",
+      "priority": 105,
+      "enabled": true
+    },
+    {
+      "id": "shandianzy_com",
+      "name": "shandianzy.com",
+      "api": "https://shandianzy.com/api.php/provide/vod",
+      "priority": 106,
+      "enabled": true
+    },
+    {
+      "id": "lzizy5_com",
+      "name": "lzizy5.com",
+      "api": "https://lzizy5.com/api.php/provide/vod",
+      "priority": 107,
+      "enabled": true
+    },
+    {
+      "id": "niuniuzy3_com",
+      "name": "niuniuzy3.com",
+      "api": "https://niuniuzy3.com/api.php/provide/vod",
+      "priority": 108,
+      "enabled": true
+    },
+    {
+      "id": "yayazy2_com",
+      "name": "yayazy2.com",
+      "api": "https://yayazy2.com/api.php/provide/vod",
+      "priority": 109,
+      "enabled": true
+    },
+    {
+      "id": "lzzyapi_com",
+      "name": "lzzyapi.com",
+      "api": "https://lzzyapi.com/api.php/provide/vod",
+      "priority": 110,
+      "enabled": true
+    },
+    {
+      "id": "360zy1_com",
+      "name": "360zy1.com",
+      "api": "https://360zy1.com/api.php/provide/vod",
+      "priority": 111,
       "enabled": true
     }
   ]
