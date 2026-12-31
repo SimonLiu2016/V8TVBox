@@ -102,7 +102,7 @@ final class PlayerWindowManager: NSObject, NSWindowDelegate {
       backing: .buffered,
       defer: false
     )
-    window.title = "V8 视听 播放器"
+    window.title = "V8视听 播放器"
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.isMovableByWindowBackground = false

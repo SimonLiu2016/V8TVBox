@@ -3,7 +3,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../theme/app_theme.dart';
 
-/// 显示「关于 V8 视听与使用帮助」弹窗。
+/// 显示「关于 V8视听与使用帮助」弹窗。
 Future<void> showAboutHelpDialog(BuildContext context) {
   return showDialog<void>(
     context: context,
@@ -107,7 +107,7 @@ class _AboutHelpDialogState extends State<_AboutHelpDialog> {
                         Row(
                           children: [
                             const Text(
-                              'V8 视听',
+                              'V8视听',
                               style: TextStyle(
                                 fontSize: 22,
                                 fontWeight: FontWeight.w800,
@@ -211,7 +211,7 @@ class _AboutHelpDialogState extends State<_AboutHelpDialog> {
                     const Divider(color: TVBoxColors.divider),
                     const SizedBox(height: 10),
                     const Text(
-                      '免责声明：V8 视听仅作为本地多源媒体聚合与播放客户端，不存储或提供任何影视内容；全部视频元数据与播放流均来源于用户自行配置的第三方公开接口。',
+                      '免责声明：V8视听仅作为本地多源媒体聚合与播放客户端，不存储或提供任何影视内容；全部视频元数据与播放流均来源于用户自行配置的第三方公开接口。',
                       style: TextStyle(
                         fontSize: 11,
                         height: 1.5,
