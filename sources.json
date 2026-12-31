@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-31 20:07",
+  "updatedAt": "2026-12-31 21:39",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -989,6 +989,27 @@
       "name": "zuida.xyz",
       "api": "https://zuida.xyz/api.php/provide/vod",
       "priority": 141,
+      "enabled": true
+    },
+    {
+      "id": "cjffzy",
+      "name": "非凡资源",
+      "api": "https://cj.ffzyapi.com/api.php/provide/vod",
+      "priority": 142,
+      "enabled": true
+    },
+    {
+      "id": "jinyingzy_apiphp",
+      "name": "金鹰资源",
+      "api": "https://jinyingzy.com/api.php/provide/vod",
+      "priority": 143,
+      "enabled": true
+    },
+    {
+      "id": "huyazy_com",
+      "name": "虎牙资源",
+      "api": "https://huyazy.com/api.php/provide/vod",
+      "priority": 144,
       "enabled": true
     }
   ]
