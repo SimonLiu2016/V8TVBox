@@ -441,5 +441,49 @@ high/index.m3u8
         isFalse,
       );
     });
+
+    test('SearchFilter 扩充维度：题材（含伦理/成人）、状态、评分与体育/纪录片频道', () {
+      const ethicalMovie = VideoItem(
+        id: 10,
+        title: '测试伦理片',
+        typeId: 20,
+        typeName: '伦理片',
+        poster: '',
+        remarks: 'HD中字',
+        year: '2025',
+        area: '日本',
+        rating: '8.2',
+        sourceId: 'ffzy',
+      );
+      const sportsItem = VideoItem(
+        id: 11,
+        title: 'NBA 总决赛',
+        typeId: 30,
+        typeName: '篮球',
+        poster: '',
+        remarks: '更新至第5场',
+        year: '2026',
+        area: '美国',
+        rating: '9.1',
+        sourceId: 'ffzy',
+      );
+      expect(const SearchFilter(genre: '伦理').matches(ethicalMovie), isTrue);
+      expect(const SearchFilter(genre: '成人').matches(ethicalMovie), isTrue);
+      expect(
+        const SearchFilter(status: 'hd', minRating: 8.0).matches(ethicalMovie),
+        isTrue,
+      );
+      expect(const SearchFilter(status: 'cn').matches(ethicalMovie), isTrue);
+      expect(classifyCategoryGroup('篮球'), 'sports');
+      expect(classifyCategoryGroup('纪录片'), 'doc');
+      expect(
+        const SearchFilter(
+          categoryGroup: 'sports',
+          status: 'ongoing',
+          minRating: 9.0,
+        ).matches(sportsItem),
+        isTrue,
+      );
+    });
   });
 }

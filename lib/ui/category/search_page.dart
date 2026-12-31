@@ -7,7 +7,7 @@ import '../../theme/app_theme.dart';
 import '../detail/detail_page.dart';
 import '../widgets/cards.dart';
 
-/// 搜索页：支持「使用本地索引」（默认勾选）+ 类型/国家地区/上映年份多维度标签检索与过滤。
+/// 搜索页：支持「使用本地索引」（默认勾选）+ 6 维标签（频道/题材含伦理与成人/地区/年份/状态/评分）+ 排序。
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key});
 
@@ -23,6 +23,24 @@ class _SearchPageState extends State<SearchPage> {
     ('variety', '综艺'),
     ('anime', '动漫'),
     ('short', '短剧'),
+    ('doc', '纪录片'),
+    ('sports', '体育'),
+  ];
+
+  static const _genreOptions = [
+    ('', '全部'),
+    ('剧情', '剧情'),
+    ('动作', '动作'),
+    ('喜剧', '喜剧'),
+    ('爱情', '爱情'),
+    ('科幻', '科幻'),
+    ('悬疑', '悬疑'),
+    ('恐怖', '恐怖'),
+    ('古装', '古装'),
+    ('都市', '都市'),
+    ('战争', '战争'),
+    ('伦理', '伦理'),
+    ('成人', '成人'),
   ];
 
   static const _areaOptions = [
@@ -35,6 +53,7 @@ class _SearchPageState extends State<SearchPage> {
     ('韩国', '韩国'),
     ('英国', '英国'),
     ('泰国', '泰国'),
+    ('法国', '法国'),
     ('其他', '其他'),
   ];
 
@@ -48,6 +67,27 @@ class _SearchPageState extends State<SearchPage> {
     ('2020s', '2020年代'),
     ('2010s', '2010年代'),
     ('earlier', '更早'),
+  ];
+
+  static const _statusOptions = [
+    ('', '全部'),
+    ('completed', '已完结/全集'),
+    ('ongoing', '连载更新中'),
+    ('hd', '高清 HD/4K'),
+    ('cn', '中字/国语'),
+  ];
+
+  static const _ratingOptions = [
+    ('0', '全部'),
+    ('9.0', '9.0+'),
+    ('8.0', '8.0+'),
+    ('7.0', '7.0+'),
+  ];
+
+  static const _sortOptions = [
+    ('latest', '最新更新'),
+    ('rating', '评分最高'),
+    ('year', '上映年份'),
   ];
 
   final _ctrl = TextEditingController();
@@ -107,6 +147,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final activeCount = _filter.activeCount;
 
     return ColoredBox(
       color: TVBoxColors.background,
@@ -114,7 +155,7 @@ class _SearchPageState extends State<SearchPage> {
         padding: const EdgeInsets.only(top: 64),
         child: Column(
           children: [
-            // 顶部搜索栏 + 使用本地索引开关 + 筛选展开按钮
+            // 顶部搜索栏 + 筛选折叠按钮 + 使用本地索引开关
             Padding(
               padding: const EdgeInsets.fromLTRB(36, 14, 36, 8),
               child: Row(
@@ -142,7 +183,7 @@ class _SearchPageState extends State<SearchPage> {
                               focusNode: _focus,
                               style: const TextStyle(fontSize: 15),
                               decoration: const InputDecoration(
-                                hintText: '搜索片名、演员，或直接点下方标签组合筛选…',
+                                hintText: '搜索片名、主演、导演、类型，或直接点下方标签筛选…',
                                 border: InputBorder.none,
                                 isDense: true,
                               ),
@@ -178,9 +219,9 @@ class _SearchPageState extends State<SearchPage> {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  // 筛选面板展开/折叠按钮
+                  // 筛选面板展开/折叠按钮（带激活数徽章）
                   Tooltip(
-                    message: _showFilters ? '收起筛选标签' : '展开类型/地区/年份筛选',
+                    message: _showFilters ? '收起筛选标签' : '展开 6 维筛选面板',
                     child: InkWell(
                       borderRadius: BorderRadius.circular(8),
                       onTap: () => setState(() => _showFilters = !_showFilters),
@@ -210,7 +251,7 @@ class _SearchPageState extends State<SearchPage> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              '筛选',
+                              activeCount > 0 ? '筛选 ($activeCount)' : '筛选',
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
@@ -228,10 +269,7 @@ class _SearchPageState extends State<SearchPage> {
                   // 使用本地索引勾选框（默认勾选）
                   InkWell(
                     borderRadius: BorderRadius.circular(8),
-                    onTap: () {
-                      final next = !_useLocalIndex;
-                      _doSearch(overrideLocal: next);
-                    },
+                    onTap: () => _doSearch(overrideLocal: !_useLocalIndex),
                     child: Container(
                       height: 46,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -250,9 +288,8 @@ class _SearchPageState extends State<SearchPage> {
                           Checkbox(
                             value: _useLocalIndex,
                             activeColor: TVBoxColors.accent,
-                            onChanged: (v) {
-                              _doSearch(overrideLocal: v ?? true);
-                            },
+                            onChanged: (v) =>
+                                _doSearch(overrideLocal: v ?? true),
                           ),
                           Column(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -282,7 +319,7 @@ class _SearchPageState extends State<SearchPage> {
                 ],
               ),
             ),
-            // 多维度筛选标签区（类型 / 国家地区 / 上映年份）
+            // 6 维筛选标签区 + 排序
             if (_showFilters)
               Container(
                 margin: const EdgeInsets.fromLTRB(36, 0, 36, 8),
@@ -295,12 +332,12 @@ class _SearchPageState extends State<SearchPage> {
                 child: Column(
                   children: [
                     _filterRow(
-                      label: '类型',
+                      label: '频道',
                       options: _categoryOptions,
                       selected: _filter.categoryGroup,
                       onPick: (val) =>
                           _updateFilter(_filter.copyWith(categoryGroup: val)),
-                      trailing: _filter.hasAny
+                      trailing: (_filter.hasAny || _filter.sortBy != 'latest')
                           ? TextButton.icon(
                               icon: const Icon(Icons.refresh_rounded, size: 14),
                               label: const Text(
@@ -321,6 +358,14 @@ class _SearchPageState extends State<SearchPage> {
                     ),
                     const SizedBox(height: 6),
                     _filterRow(
+                      label: '题材',
+                      options: _genreOptions,
+                      selected: _filter.genre,
+                      onPick: (val) =>
+                          _updateFilter(_filter.copyWith(genre: val)),
+                    ),
+                    const SizedBox(height: 6),
+                    _filterRow(
                       label: '地区',
                       options: _areaOptions,
                       selected: _filter.area,
@@ -334,6 +379,86 @@ class _SearchPageState extends State<SearchPage> {
                       selected: _filter.year,
                       onPick: (val) =>
                           _updateFilter(_filter.copyWith(year: val)),
+                    ),
+                    const SizedBox(height: 6),
+                    _filterRow(
+                      label: '状态',
+                      options: _statusOptions,
+                      selected: _filter.status,
+                      onPick: (val) =>
+                          _updateFilter(_filter.copyWith(status: val)),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _filterRow(
+                            label: '评分',
+                            options: _ratingOptions,
+                            selected: _filter.minRating == 0
+                                ? '0'
+                                : _filter.minRating.toStringAsFixed(1),
+                            onPick: (val) => _updateFilter(
+                              _filter.copyWith(
+                                minRating: double.tryParse(val) ?? 0,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        const Text(
+                          '排序',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: TVBoxColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ..._sortOptions.map((opt) {
+                          final (val, label) = opt;
+                          final active = _filter.sortBy == val;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () =>
+                                  _updateFilter(_filter.copyWith(sortBy: val)),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? Colors.white.withValues(alpha: 0.2)
+                                      : Colors.white.withValues(alpha: 0.05),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: active
+                                      ? Border.all(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.45,
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                                child: Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: active
+                                        ? Colors.white
+                                        : TVBoxColors.textSecondary,
+                                    fontWeight: active
+                                        ? FontWeight.w600
+                                        : FontWeight.normal,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
                     ),
                   ],
                 ),
@@ -454,7 +579,7 @@ class _SearchPageState extends State<SearchPage> {
       if (state.searchHistory.isEmpty) {
         return const Center(
           child: Text(
-            '输入关键词开始搜索，或直接点击上方「类型 / 地区 / 年份」组合筛选',
+            '输入片名/主演/导演搜索，或直接点击上方「频道 / 题材 / 地区 / 年份 / 状态 / 评分」组合筛选',
             style: TextStyle(color: TVBoxColors.textSecondary),
           ),
         );

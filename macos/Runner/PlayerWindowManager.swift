@@ -3,8 +3,8 @@ import FlutterMacOS
 
 /// 管理独立原生 macOS 播放窗口（单窗复用）。
 ///
-/// 主窗口通过 `com.v8tv.app/player_window` 调用 `openPlayer` 打开或切换播放内容；
-/// 播放窗口通过 `com.v8tv.app/player_window_control` 与原生层交互（置顶、全屏、拖拽、安全关闭）。
+/// 主窗口通过 `com.v8en.tv/player_window` 调用 `openPlayer` 打开或切换播放内容；
+/// 播放窗口通过 `com.v8en.tv/player_window_control` 与原生层交互（置顶、全屏、拖拽、安全关闭）。
 final class PlayerWindowManager: NSObject, NSWindowDelegate {
   static let shared = PlayerWindowManager()
 
@@ -24,7 +24,7 @@ final class PlayerWindowManager: NSObject, NSWindowDelegate {
   /// 绑定主窗口的 BinaryMessenger，接收打开/关闭播放窗口请求。
   func attachMainMessenger(_ messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
-      name: "com.v8tv.app/player_window",
+      name: "com.v8en.tv/player_window",
       binaryMessenger: messenger
     )
     channel.setMethodCallHandler { [weak self] call, result in
@@ -102,7 +102,7 @@ final class PlayerWindowManager: NSObject, NSWindowDelegate {
       backing: .buffered,
       defer: false
     )
-    window.title = "V8TV 播放器"
+    window.title = "V8视听 播放器"
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.isMovableByWindowBackground = false
@@ -115,7 +115,7 @@ final class PlayerWindowManager: NSObject, NSWindowDelegate {
     window.center()
 
     let controlChannel = FlutterMethodChannel(
-      name: "com.v8tv.app/player_window_control",
+      name: "com.v8en.tv/player_window_control",
       binaryMessenger: vc.engine.binaryMessenger
     )
     controlChannel.setMethodCallHandler { [weak self] call, result in

@@ -29,7 +29,7 @@ class MainFlutterWindow: NSWindow {
 
     // 主窗口拖拽 / 最大化通道
     let windowChannel = FlutterMethodChannel(
-      name: "com.v8tv.app/window",
+      name: "com.v8en.tv/window",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
     windowChannel.setMethodCallHandler { [weak self] call, result in

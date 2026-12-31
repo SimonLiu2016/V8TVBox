@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# V8TV（V8TVBox）一键发布脚本
+# V8 视听（V8TVBox）一键发布脚本
 #
 # 流程：preflight → version → 门禁(analyze/test) → build(release) → package(DMG)
 #      → deploy(/Applications) → commit(版本/CHANGELOG) → tag → push → GitHub Release
@@ -26,9 +26,11 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${PROJECT_ROOT}"
 
 APP_NAME="V8TV"
-BUNDLE_ID="com.v8tv.app"
+DISPLAY_APP_NAME="V8视听"
+BUNDLE_ID="com.v8en.tv"
 INSTALL_DIR="/Applications"
-TARGET_APP="${INSTALL_DIR}/${APP_NAME}.app"
+TARGET_APP="${INSTALL_DIR}/${DISPLAY_APP_NAME}.app"
+LEGACY_TARGET_APP="${INSTALL_DIR}/${APP_NAME}.app"
 DIST_DIR="${PROJECT_ROOT}/build/dist"
 PUBSPEC_FILE="${PROJECT_ROOT}/pubspec.yaml"
 
@@ -67,7 +69,7 @@ die()  { echo -e "\n${RED}✗ 中止@[$1]${NC} $2" >&2; exit 1; }
 
 usage() {
   cat << EOF
-V8TV 一键发布脚本
+V8 视听 一键发布脚本
 
 用法:
   ./scripts/release.sh [options] [VERSION] [-y]
@@ -420,7 +422,7 @@ package_dmg() {
   mkdir -p "${DIST_DIR}"
   rm -rf "${staging}" "${dmg}" "${dmg}.sha256"
   mkdir -p "${staging}"
-  ditto "${app}" "${staging}/${APP_NAME}.app"
+  ditto "${app}" "${staging}/${DISPLAY_APP_NAME}.app"
 
   local made=false
   if command -v create-dmg >/dev/null 2>&1; then
@@ -428,10 +430,10 @@ package_dmg() {
     # 注意：staging 里不要预先放 Applications 软链——create-dmg 的
     # --app-drop-link 会自己在挂载卷里创建它，预放会导致 "File exists" 失败。
     if timeout 60 create-dmg \
-        --volname "V8TV ${TARGET_VERSION}" \
+        --volname "V8视听 ${TARGET_VERSION}" \
         --window-pos 200 120 --window-size 660 420 \
         --icon-size 100 \
-        --icon "${APP_NAME}.app" 160 190 \
+        --icon "${DISPLAY_APP_NAME}.app" 160 190 \
         --app-drop-link 480 190 \
         --no-internet-enable \
         "${dmg}" "${staging}" > /tmp/tvbox_release_dmg.log 2>&1; then
@@ -444,7 +446,7 @@ package_dmg() {
       # create-dmg 失败时可能遗留挂载卷，尽量卸载
       local vol
       for vol in /Volumes/dmg.*; do
-        if [[ -d "${vol}" && -f "${vol}/${APP_NAME}.app/Contents/Info.plist" ]]; then
+        if [[ -d "${vol}" && -f "${vol}/${DISPLAY_APP_NAME}.app/Contents/Info.plist" ]]; then
           hdiutil detach "${vol}" >/dev/null 2>&1 || true
         fi
       done
@@ -454,7 +456,7 @@ package_dmg() {
   if [[ "${made}" == false ]]; then
     info "hdiutil create -srcfolder ..."
     ln -s "${app_link}" "${staging}/Applications"
-    hdiutil create -srcfolder "${staging}" -volname "V8TV ${TARGET_VERSION}" \
+    hdiutil create -srcfolder "${staging}" -volname "V8视听 ${TARGET_VERSION}" \
       -format UDZO -ov "${dmg}" > /tmp/tvbox_release_hdiutil.log 2>&1 \
       || { tail -n 20 /tmp/tvbox_release_hdiutil.log >&2; die package "DMG 创建失败"; }
     ok "hdiutil 完成"
@@ -480,15 +482,15 @@ deploy_local() {
 
   # 防呆：只能操作预期的绝对路径
   case "${TARGET_APP}" in
-    "${INSTALL_DIR}/${APP_NAME}.app") ;;
+    "${INSTALL_DIR}/${DISPLAY_APP_NAME}.app") ;;
     *) die deploy "部署目标路径异常: ${TARGET_APP}" ;;
   esac
   [[ -d "${INSTALL_DIR}" ]] || die deploy "安装目录不存在: ${INSTALL_DIR}"
 
   local app="${PROJECT_ROOT}/build/macos/Build/Products/Release/${APP_NAME}.app"
-  local marker="${TARGET_APP}/Contents/MacOS/${APP_NAME}"
+  local marker="/Contents/MacOS/${APP_NAME}"
 
-  # 停止旧实例（精确匹配本应用可执行路径，避免误杀同名进程）
+  # 停止旧实例（同时覆盖旧版 /Applications/V8TV.app 与新版 /Applications/V8视听.app）
   local pids
   pids="$(pgrep -f "${marker}" || true)"
   if [[ -n "${pids}" ]]; then
@@ -510,6 +512,12 @@ deploy_local() {
     ok "无运行中的旧实例"
   fi
 
+  # 清理旧名称 /Applications/V8TV.app（避免 Launchpad 出现双图标）
+  if [[ -e "${LEGACY_TARGET_APP}" && "${LEGACY_TARGET_APP}" != "${TARGET_APP}" ]]; then
+    rm -rf "${LEGACY_TARGET_APP}" || warn "未能删除旧 ${LEGACY_TARGET_APP}"
+    ok "已移除旧包 ${LEGACY_TARGET_APP}"
+  fi
+
   # 替换
   if [[ -e "${TARGET_APP}" ]]; then
     rm -rf "${TARGET_APP}" || die deploy "无法删除旧 ${TARGET_APP}（权限？）"
@@ -524,10 +532,31 @@ deploy_local() {
     || die deploy "安装后的应用签名校验失败"
   ok "签名校验通过（ad-hoc）"
 
-  # 清理隔离属性
+  # 清理隔离属性并刷新 macOS 图标缓存（确保桌面与程序坞立即更新为最新图标）
   xattr -dr com.apple.quarantine "${TARGET_APP}" 2>/dev/null || true
+  touch "${TARGET_APP}" 2>/dev/null || true
+  local lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [[ -x "${lsregister}" ]]; then
+    "${lsregister}" -f "${TARGET_APP}" >/dev/null 2>&1 || true
+  fi
 
-  # 启动
+  # 幂等迁移旧沙盒容器数据（com.v8tv.app -> com.v8en.tv），保留旧目录不删作为备份
+  local old_container="${HOME}/Library/Containers/com.v8tv.app/Data/Library"
+  local new_container="${HOME}/Library/Containers/${BUNDLE_ID}/Data/Library"
+  if [[ -d "${old_container}/Application Support/com.v8tv.app/V8TV" && ! -f "${new_container}/Application Support/${BUNDLE_ID}/V8TV/v8tv_catalog.db" ]]; then
+    info "检测到旧版 com.v8tv.app 本地数据，正在无损迁移至 ${BUNDLE_ID}..."
+    mkdir -p "${new_container}/Application Support/${BUNDLE_ID}" "${new_container}/Preferences"
+    ditto "${old_container}/Application Support/com.v8tv.app/V8TV" "${new_container}/Application Support/${BUNDLE_ID}/V8TV" \
+      && ok "已迁移本地索引、海报缓存与离线下载数据"
+    if [[ -f "${old_container}/Preferences/com.v8tv.app.plist" && ! -f "${new_container}/Preferences/${BUNDLE_ID}.plist" ]]; then
+      cp -p "${old_container}/Preferences/com.v8tv.app.plist" "${new_container}/Preferences/${BUNDLE_ID}.plist" \
+        && ok "已迁移源配置、搜索历史与播放进度"
+    fi
+  fi
+
+  # 刷新 Dock 图标缓存并启动
+  killall Dock 2>/dev/null || true
+  sleep 1
   open "${TARGET_APP}" || warn "已安装但未能自动启动（可手动打开 ${TARGET_APP}）"
   ok "已部署并启动: ${TARGET_APP}（版本 $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${TARGET_APP}/Contents/Info.plist" 2>/dev/null || echo '?')）"
 }
@@ -733,12 +762,12 @@ create_release() {
 
   local out
   if out="$(gh release create "${TAG_NAME}" "${assets[@]}" \
-      --title "V8TV ${TAG_NAME}" --notes-file "${NOTES_FILE}" --verify-tag 2>&1)"; then
+      --title "V8 视听 ${TAG_NAME}" --notes-file "${NOTES_FILE}" --verify-tag 2>&1)"; then
     ok "Release 已创建: ${out}"
     RELEASE_URL="${out}"
   else
     warn "gh release create 失败: ${out}"
-    echo -e "  可稍后手工执行: gh release create ${TAG_NAME} ${assets[*]} --title \"V8TV ${TAG_NAME}\" --notes-file ${NOTES_FILE}" >&2
+    echo -e "  可稍后手工执行: gh release create ${TAG_NAME} ${assets[*]} --title \"V8 视听 ${TAG_NAME}\" --notes-file ${NOTES_FILE}" >&2
   fi
 }
 

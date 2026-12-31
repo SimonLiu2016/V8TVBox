@@ -99,10 +99,20 @@ class Category {
 
 /// 将各采集站五花八门的分类名归一化为统一大类标识。
 ///
-/// 返回：`movie` | `drama` | `variety` | `anime` | `other`。
+/// 返回：`movie` | `drama` | `variety` | `anime` | `doc` | `sports` | `other`。
 String classifyCategoryGroup(String typeName) {
   final t = typeName.trim().toLowerCase();
   if (t.isEmpty) return 'other';
+  if (t.contains('体育') ||
+      t.contains('篮球') ||
+      t.contains('足球') ||
+      t.contains('赛事') ||
+      t.contains('nba')) {
+    return 'sports';
+  }
+  if (t.contains('纪录') || t.contains('记录')) {
+    return 'doc';
+  }
   if (t.contains('动漫') ||
       t.contains('动画') ||
       t.contains('番剧') ||
@@ -132,29 +142,58 @@ String classifyCategoryGroup(String typeName) {
   return 'other';
 }
 
-/// 搜索页多维度过滤条件（类型、国家/地区、上映年份）。
+/// 搜索页多维度过滤与排序条件（频道、题材含伦理/成人、地区、年份、状态、评分、排序）。
 class SearchFilter {
-  final String categoryGroup; // '' | movie | drama | variety | anime | short
-  final String area; // '' | 中国大陆 | 中国香港 | 中国台湾 | 美国 | 日本 | 韩国 | 英国 | 泰国 | 其他
+  final String categoryGroup; // '' | movie | drama | variety | anime | short | doc | sports
+  final String genre; // '' | 剧情 | 动作 | 喜剧 | 爱情 | 科幻 | 悬疑 | 恐怖 | 古装 | 都市 | 战争 | 伦理 | 成人
+  final String area; // '' | 中国大陆 | 中国香港 | 中国台湾 | 美国 | 日本 | 韩国 | 英国 | 泰国 | 法国 | 其他
   final String year; // '' | 2026 | 2025 | 2024 | 2023 | 2022 | 2020s | 2010s | earlier
+  final String status; // '' | completed | ongoing | hd | cn
+  final double minRating; // 0 | 9.0 | 8.0 | 7.0
+  final String sortBy; // latest | rating | year
 
   const SearchFilter({
     this.categoryGroup = '',
+    this.genre = '',
     this.area = '',
     this.year = '',
+    this.status = '',
+    this.minRating = 0,
+    this.sortBy = 'latest',
   });
 
   bool get hasAny =>
-      categoryGroup.isNotEmpty || area.isNotEmpty || year.isNotEmpty;
+      categoryGroup.isNotEmpty ||
+      genre.isNotEmpty ||
+      area.isNotEmpty ||
+      year.isNotEmpty ||
+      status.isNotEmpty ||
+      minRating > 0;
+
+  int get activeCount =>
+      (categoryGroup.isNotEmpty ? 1 : 0) +
+      (genre.isNotEmpty ? 1 : 0) +
+      (area.isNotEmpty ? 1 : 0) +
+      (year.isNotEmpty ? 1 : 0) +
+      (status.isNotEmpty ? 1 : 0) +
+      (minRating > 0 ? 1 : 0);
 
   SearchFilter copyWith({
     String? categoryGroup,
+    String? genre,
     String? area,
     String? year,
+    String? status,
+    double? minRating,
+    String? sortBy,
   }) => SearchFilter(
     categoryGroup: categoryGroup ?? this.categoryGroup,
+    genre: genre ?? this.genre,
     area: area ?? this.area,
     year: year ?? this.year,
+    status: status ?? this.status,
+    minRating: minRating ?? this.minRating,
+    sortBy: sortBy ?? this.sortBy,
   );
 
   /// 远程流式结果或内存列表通用匹配判断。
@@ -167,13 +206,73 @@ class SearchFilter {
         return false;
       }
     }
+    if (genre.isNotEmpty && !matchesGenre(v.typeName, genre)) {
+      return false;
+    }
     if (area.isNotEmpty && !matchesArea(v.area, area)) {
       return false;
     }
     if (year.isNotEmpty && !matchesYear(v.year, year)) {
       return false;
     }
+    if (status.isNotEmpty && !matchesStatus(v.remarks, status)) {
+      return false;
+    }
+    if (minRating > 0) {
+      final score = double.tryParse(v.rating.trim()) ?? 0;
+      if (score < minRating) return false;
+    }
     return true;
+  }
+
+  /// 细分题材关键词匹配（含伦理、成人等）。
+  static List<String> genreKeywords(String target) {
+    switch (target) {
+      case '爱情':
+        return const ['爱情', '恋爱', '言情'];
+      case '悬疑':
+        return const ['悬疑', '犯罪', '推理'];
+      case '恐怖':
+        return const ['恐怖', '惊悚', '丧尸', '灵异'];
+      case '古装':
+        return const ['古装', '仙侠', '武侠', '历史'];
+      case '伦理':
+        return const ['伦理', '情色'];
+      case '成人':
+        return const ['成人', '福利', '伦理', '情色', '写真', '里番'];
+      default:
+        return target.isEmpty ? const [] : [target];
+    }
+  }
+
+  static bool matchesGenre(String rawTypeName, String target) {
+    if (target.isEmpty) return true;
+    final t = rawTypeName.trim();
+    if (t.isEmpty) return false;
+    return genreKeywords(target).any(t.contains);
+  }
+
+  /// 状态 / 画质匹配（基于 `vod_remarks`）。
+  static bool matchesStatus(String rawRemarks, String target) {
+    if (target.isEmpty) return true;
+    final r = rawRemarks.trim().toLowerCase();
+    if (r.isEmpty) return false;
+    switch (target) {
+      case 'completed':
+        return r.contains('全集') || r.contains('完结') || r.contains('正片');
+      case 'ongoing':
+        return r.contains('更新') && !r.contains('全集') && !r.contains('完结');
+      case 'hd':
+        return r.contains('hd') ||
+            r.contains('高清') ||
+            r.contains('4k') ||
+            r.contains('蓝光') ||
+            r.contains('1080');
+      case 'cn':
+        return r.contains('中字') || r.contains('国语') || r.contains('中文');
+      default:
+        return true;
+    }
   }
 
   /// 地区别名兼容匹配（例如「中国大陆」同时匹配「大陆」「内地」「中国」）。
@@ -203,6 +302,7 @@ class SearchFilter {
           '韩国',
           '英国',
           '泰国',
+          '法国',
         ];
         return !known.any(a.contains);
       default:
@@ -243,6 +343,9 @@ class VideoItem {
   final String rating; // 评分字符串
   final String sourceId; // 来源 key
   final String vodTime; // 采集站更新时间字符串
+  final String actor;
+  final String director;
+  final String lang;
 
   const VideoItem({
     required this.id,
@@ -258,6 +361,9 @@ class VideoItem {
     required this.rating,
     required this.sourceId,
     this.vodTime = '',
+    this.actor = '',
+    this.director = '',
+    this.lang = '',
   });
 
   String get categoryGroup => classifyCategoryGroup(typeName);
@@ -295,6 +401,9 @@ class VideoItem {
       rating: _str(json['vod_score']),
       sourceId: sourceId,
       vodTime: _str(json['vod_time']),
+      actor: _str(json['vod_actor']),
+      director: _str(json['vod_director']),
+      lang: _str(json['vod_lang']),
     );
   }
 
@@ -312,6 +421,9 @@ class VideoItem {
     'rating': rating,
     'sourceId': sourceId,
     'vodTime': vodTime,
+    'actor': actor,
+    'director': director,
+    'lang': lang,
   };
 
   factory VideoItem.fromJson(Map<String, dynamic> json) => VideoItem(
@@ -330,6 +442,9 @@ class VideoItem {
     rating: json['rating'] as String? ?? '',
     sourceId: json['sourceId'] as String? ?? '',
     vodTime: json['vodTime'] as String? ?? '',
+    actor: json['actor'] as String? ?? '',
+    director: json['director'] as String? ?? '',
+    lang: json['lang'] as String? ?? '',
   );
 }
 
