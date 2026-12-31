@@ -346,6 +346,8 @@ class VideoItem {
   final String actor;
   final String director;
   final String lang;
+  final bool isAdult;
+  final List<String> aiTags;
 
   const VideoItem({
     required this.id,
@@ -364,6 +366,8 @@ class VideoItem {
     this.actor = '',
     this.director = '',
     this.lang = '',
+    this.isAdult = false,
+    this.aiTags = const [],
   });
 
   String get categoryGroup => classifyCategoryGroup(typeName);
@@ -424,6 +428,8 @@ class VideoItem {
     'actor': actor,
     'director': director,
     'lang': lang,
+    'isAdult': isAdult,
+    'aiTags': aiTags,
   };
 
   factory VideoItem.fromJson(Map<String, dynamic> json) => VideoItem(
@@ -445,6 +451,11 @@ class VideoItem {
     actor: json['actor'] as String? ?? '',
     director: json['director'] as String? ?? '',
     lang: json['lang'] as String? ?? '',
+    isAdult: json['isAdult'] as bool? ?? false,
+    aiTags: (json['aiTags'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList(),
   );
 }
 

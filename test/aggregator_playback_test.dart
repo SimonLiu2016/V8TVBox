@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tvbox/data/maccms_client.dart';
 import 'package:tvbox/models/models.dart';
+import 'package:tvbox/services/adult_classifier.dart';
+import 'package:tvbox/services/ai_tagging_service.dart';
 import 'package:tvbox/services/config_service.dart';
 import 'package:tvbox/services/download_service.dart';
 import 'package:tvbox/services/player_window_service.dart';
@@ -547,6 +549,61 @@ high/index.m3u8
       expect(res.sources.any((s) => s.id == 'my_private'), isTrue);
       // 新源 sony 自动追加
       expect(res.sources.any((s) => s.id == 'sony'), isTrue);
+    });
+
+    test('AdultContentClassifier 准确识别成人内容且不误伤正常影片', () {
+      expect(
+        AdultContentClassifier.isAdult(title: '某片', typeName: '伦理片'),
+        isTrue,
+      );
+      expect(
+        AdultContentClassifier.isAdult(title: '某番', typeName: '里番动漫'),
+        isTrue,
+      );
+      expect(
+        AdultContentClassifier.isAdult(
+          title: '普通片名',
+          typeName: '剧情片',
+          aiTags: '悬疑,成人',
+        ),
+        isTrue,
+      );
+      // 不误伤「成人礼」「成年人」等正常影片
+      expect(
+        AdultContentClassifier.isAdult(title: '十八岁成人礼', typeName: '剧情片'),
+        isFalse,
+      );
+      expect(
+        AdultContentClassifier.isAdult(title: '流浪地球', typeName: '科幻片'),
+        isFalse,
+      );
+    });
+
+    test('parseAiTaggingResponse 容错解析 Markdown 代码块与布尔值', () {
+      const raw = '''
+好的，以下是标注结果：
+```json
+[
+  {"key": "三体", "is_adult": false, "tags": ["硬核科幻", "悬疑"]},
+  {"key": "某伦理", "is_adult": true, "tags": ["成人", "伦理"]}
+]
+```
+''';
+      final parsed = parseAiTaggingResponse(raw);
+      expect(parsed.length, 2);
+      expect(parsed[0].key, '三体');
+      expect(parsed[0].isAdult, isFalse);
+      expect(parsed[0].tags, ['硬核科幻', '悬疑']);
+      expect(parsed[1].isAdult, isTrue);
+    });
+
+    test('ConfigService 儿童保护默认开启', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final cfg = ConfigService(prefs);
+      expect(cfg.loadChildProtection(), isTrue);
+      await cfg.saveChildProtection(false);
+      expect(cfg.loadChildProtection(), isFalse);
     });
   });
 }

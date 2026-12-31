@@ -3,11 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/models.dart';
+import '../../services/ai_tagging_service.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/about_help_dialog.dart';
 
-/// 设置页：本地索引与后台异步采集控制 + 外置源与远程订阅 + 视频源管理。
+/// 设置页：儿童保护 + AI 打标签 + 本地索引与后台异步采集控制 + 外置源与远程订阅 + 视频源管理。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -17,11 +18,18 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   final _subUrlCtrl = TextEditingController();
+  final _aiBaseUrlCtrl = TextEditingController();
+  final _aiApiKeyCtrl = TextEditingController();
+  final _aiModelCtrl = TextEditingController();
   bool _subUrlInitialized = false;
+  bool _aiInitialized = false;
 
   @override
   void dispose() {
     _subUrlCtrl.dispose();
+    _aiBaseUrlCtrl.dispose();
+    _aiApiKeyCtrl.dispose();
+    _aiModelCtrl.dispose();
     super.dispose();
   }
   @override
@@ -32,6 +40,13 @@ class _SettingsPageState extends State<SettingsPage> {
       _subUrlCtrl.text = state.subscriptionUrl;
       _subUrlInitialized = true;
     }
+    if (!_aiInitialized) {
+      final cfg = state.aiTaggingConfig;
+      _aiBaseUrlCtrl.text = cfg.baseUrl;
+      _aiApiKeyCtrl.text = cfg.apiKey;
+      _aiModelCtrl.text = cfg.model;
+      _aiInitialized = true;
+    }
 
     return ColoredBox(
       color: TVBoxColors.background,
@@ -40,6 +55,12 @@ class _SettingsPageState extends State<SettingsPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(36, 16, 36, 40),
           children: [
+            // 儿童保护卡片（默认开启）
+            _buildChildProtectionCard(context, state),
+            const SizedBox(height: 16),
+            // AI 给视频打标签卡片
+            _buildAiTaggingCard(context, state),
+            const SizedBox(height: 16),
             // 本地索引与后台异步采集控制卡片
             Container(
               padding: const EdgeInsets.all(20),
@@ -474,6 +495,432 @@ class _SettingsPageState extends State<SettingsPage> {
             }),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildChildProtectionCard(BuildContext context, AppState state) {
+    final enabled = state.childProtectionEnabled;
+    final hasPin = state.childPin.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: TVBoxColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: enabled
+              ? const Color(0xFF1DB954).withValues(alpha: 0.45)
+              : TVBoxColors.divider,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            enabled ? Icons.verified_user_rounded : Icons.shield_outlined,
+            color: enabled ? const Color(0xFF4ADE80) : TVBoxColors.textSecondary,
+            size: 24,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      '儿童保护',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: enabled
+                            ? const Color(0xFF1DB954).withValues(alpha: 0.18)
+                            : Colors.white10,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        enabled ? '已开启（默认）' : '已关闭',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: enabled
+                              ? const Color(0xFF4ADE80)
+                              : TVBoxColors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '开启后将自动过滤全部成人/伦理内容（首页、分类、本地与远程搜索均不展示，已拦截 ${state.aiTagging.adultCount} 部）。',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: TVBoxColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          OutlinedButton.icon(
+            icon: Icon(
+              hasPin ? Icons.lock_rounded : Icons.lock_open_rounded,
+              size: 15,
+            ),
+            label: Text(hasPin ? '修改/清除 PIN' : '设置 PIN 锁'),
+            onPressed: () => _editChildPin(context, state),
+          ),
+          const SizedBox(width: 10),
+          Switch(
+            value: enabled,
+            activeTrackColor: const Color(0xFF1DB954),
+            onChanged: (next) => _toggleChildProtection(context, state, next),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _toggleChildProtection(
+    BuildContext context,
+    AppState state,
+    bool next,
+  ) async {
+    if (next) {
+      await state.setChildProtection(true);
+      return;
+    }
+    final pin = state.childPin;
+    final pinCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: TVBoxColors.surface,
+        title: const Text('关闭儿童保护？'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '关闭后，成人/伦理类内容将允许在列表与搜索中展示。请确认当前使用环境适合。',
+              style: TextStyle(fontSize: 13, color: TVBoxColors.textSecondary),
+            ),
+            if (pin.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: pinCtrl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '请输入 4 位 PIN 码验证',
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (pin.isNotEmpty && pinCtrl.text.trim() != pin) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(content: Text('❌ PIN 码不正确')),
+                );
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('确认关闭'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await state.setChildProtection(false);
+    }
+  }
+
+  Future<void> _editChildPin(BuildContext context, AppState state) async {
+    final ctrl = TextEditingController(text: state.childPin);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: TVBoxColors.surface,
+        title: const Text('儿童保护 PIN 码'),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          maxLength: 4,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: '输入 4 位数字（留空表示清除密码）',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await state.setChildPin(ctrl.text);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              ctrl.text.trim().isEmpty ? '已清除儿童保护 PIN 码' : '已保存儿童保护 PIN 码',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _buildAiTaggingCard(BuildContext context, AppState state) {
+    final cfg = state.aiTaggingConfig;
+    final svc = state.aiTagging;
+
+    AiTaggingConfig buildDraft({bool? enabled, bool? autoTagOnIdle}) =>
+        AiTaggingConfig(
+          enabled: enabled ?? cfg.enabled,
+          autoTagOnIdle: autoTagOnIdle ?? cfg.autoTagOnIdle,
+          baseUrl: _aiBaseUrlCtrl.text.trim(),
+          apiKey: _aiApiKeyCtrl.text.trim(),
+          model: _aiModelCtrl.text.trim(),
+        );
+
+    void applyPreset(String baseUrl, String model) {
+      setState(() {
+        _aiBaseUrlCtrl.text = baseUrl;
+        _aiModelCtrl.text = model;
+      });
+      state.saveAiTaggingConfig(buildDraft());
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: TVBoxColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: TVBoxColors.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.auto_awesome_rounded,
+                color: TVBoxColors.accent,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'AI 给视频打标签（语义标签 + 成人内容精准识别）',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (svc.running)
+                const Padding(
+                  padding: EdgeInsets.only(right: 10),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: TVBoxColors.accent,
+                    ),
+                  ),
+                ),
+              Switch(
+                value: cfg.enabled,
+                onChanged: (v) => state.saveAiTaggingConfig(
+                  buildDraft(enabled: v),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '状态：${svc.statusText}',
+            style: const TextStyle(
+              fontSize: 12,
+              color: TVBoxColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          // 常用预设快捷按钮
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ActionChip(
+                label: const Text('Ollama 本地 (免费)', style: TextStyle(fontSize: 12)),
+                onPressed: () =>
+                    applyPreset('http://127.0.0.1:11434/v1', 'qwen2.5:7b'),
+              ),
+              ActionChip(
+                label: const Text('DeepSeek', style: TextStyle(fontSize: 12)),
+                onPressed: () =>
+                    applyPreset('https://api.deepseek.com/v1', 'deepseek-chat'),
+              ),
+              ActionChip(
+                label: const Text('OpenAI', style: TextStyle(fontSize: 12)),
+                onPressed: () =>
+                    applyPreset('https://api.openai.com/v1', 'gpt-4o-mini'),
+              ),
+              ActionChip(
+                label: const Text('通义千问 DashScope', style: TextStyle(fontSize: 12)),
+                onPressed: () => applyPreset(
+                  'https://dashscope.aliyuncs.com/compatible-mode/v1',
+                  'qwen-turbo',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _aiBaseUrlCtrl,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    labelText: 'OpenAI 兼容 API Base URL',
+                    isDense: true,
+                    filled: true,
+                    fillColor: TVBoxColors.background,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _aiModelCtrl,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    labelText: '模型名称',
+                    isDense: true,
+                    filled: true,
+                    fillColor: TVBoxColors.background,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _aiApiKeyCtrl,
+                  obscureText: true,
+                  style: const TextStyle(fontSize: 13),
+                  decoration: InputDecoration(
+                    labelText: 'API Key（本地 Ollama 可留空）',
+                    isDense: true,
+                    filled: true,
+                    fillColor: TVBoxColors.background,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton(
+                onPressed: () async {
+                  await state.saveAiTaggingConfig(buildDraft());
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('已保存 AI 打标配置')),
+                    );
+                  }
+                },
+                child: const Text('保存配置'),
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.wifi_tethering_rounded, size: 16),
+                label: const Text('测试连接'),
+                onPressed: () async {
+                  final draft = buildDraft();
+                  await state.saveAiTaggingConfig(draft);
+                  final (ok, msg) = await svc.testConnection(draft);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(ok ? '✅ $msg' : '❌ $msg')),
+                    );
+                  }
+                },
+              ),
+              FilledButton.icon(
+                icon: Icon(
+                  svc.running ? Icons.pause_rounded : Icons.auto_awesome_rounded,
+                  size: 16,
+                ),
+                label: Text(svc.running ? '暂停打标' : '立即批量打标签'),
+                onPressed: () async {
+                  if (svc.running) {
+                    svc.pause();
+                    return;
+                  }
+                  final draft = buildDraft(enabled: true);
+                  await state.saveAiTaggingConfig(draft);
+                  svc.startBatchTagging();
+                },
+              ),
+              TextButton.icon(
+                icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                label: const Text('重置 AI 标注', style: TextStyle(fontSize: 12)),
+                onPressed: svc.running ? null : svc.resetAll,
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Checkbox(
+                    value: cfg.autoTagOnIdle,
+                    activeColor: TVBoxColors.accent,
+                    onChanged: (v) => state.saveAiTaggingConfig(
+                      buildDraft(autoTagOnIdle: v ?? false),
+                    ),
+                  ),
+                  const Text('新入库空闲自动打标', style: TextStyle(fontSize: 12)),
+                ],
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

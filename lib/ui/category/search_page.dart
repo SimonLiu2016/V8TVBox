@@ -147,6 +147,18 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final childProtected = state.childProtectionEnabled;
+    final visibleGenreOptions = childProtected
+        ? _genreOptions
+              .where((opt) => opt.$1 != '伦理' && opt.$1 != '成人')
+              .toList()
+        : _genreOptions;
+    // 若儿童保护刚被重新开启，自动清除已选的伦理/成人题材
+    if (childProtected && (_filter.genre == '伦理' || _filter.genre == '成人')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateFilter(_filter.copyWith(genre: ''));
+      });
+    }
     final activeCount = _filter.activeCount;
 
     return ColoredBox(
@@ -359,7 +371,7 @@ class _SearchPageState extends State<SearchPage> {
                     const SizedBox(height: 6),
                     _filterRow(
                       label: '题材',
-                      options: _genreOptions,
+                      options: visibleGenreOptions,
                       selected: _filter.genre,
                       onPick: (val) =>
                           _updateFilter(_filter.copyWith(genre: val)),

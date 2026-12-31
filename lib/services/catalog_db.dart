@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/models.dart';
+import 'adult_classifier.dart';
 import 'source_aggregator.dart';
 
 /// 追剧条目（含更新检测状态）。
@@ -196,7 +197,7 @@ class CatalogDb {
 
     _db = await openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           for (final col in ['actor', 'director', 'lang']) {
@@ -204,10 +205,25 @@ class CatalogDb {
               await db.execute(
                 "ALTER TABLE videos ADD COLUMN $col TEXT NOT NULL DEFAULT ''",
               );
-            } catch (_) {
-              // 列已存在时忽略
-            }
+            } catch (_) {}
           }
+        }
+        if (oldVersion < 3) {
+          for (final stmt in [
+            'ALTER TABLE videos ADD COLUMN is_adult INTEGER NOT NULL DEFAULT 0',
+            "ALTER TABLE videos ADD COLUMN ai_tags TEXT NOT NULL DEFAULT ''",
+            'ALTER TABLE videos ADD COLUMN ai_tagged INTEGER NOT NULL DEFAULT 0',
+          ]) {
+            try {
+              await db.execute(stmt);
+            } catch (_) {}
+          }
+          try {
+            await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_videos_adult ON videos(is_adult)',
+            );
+          } catch (_) {}
+          await _backfillAdultFlags(db);
         }
       },
       onCreate: (db, version) async {
@@ -230,6 +246,9 @@ class CatalogDb {
             actor TEXT NOT NULL DEFAULT '',
             director TEXT NOT NULL DEFAULT '',
             lang TEXT NOT NULL DEFAULT '',
+            is_adult INTEGER NOT NULL DEFAULT 0,
+            ai_tags TEXT NOT NULL DEFAULT '',
+            ai_tagged INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (source_id, vod_id)
           )
@@ -241,6 +260,7 @@ class CatalogDb {
           'CREATE INDEX idx_videos_cat_time ON videos(category_group, updated_at DESC)',
         );
         await db.execute('CREATE INDEX idx_videos_title ON videos(title)');
+        await db.execute('CREATE INDEX idx_videos_adult ON videos(is_adult)');
 
         await db.execute('''
           CREATE TABLE source_sync_state (
@@ -316,6 +336,35 @@ class CatalogDb {
     return db;
   }
 
+  Future<void> _backfillAdultFlags(Database db) async {
+    final rows = await db.query(
+      'videos',
+      columns: ['source_id', 'vod_id', 'title', 'type_name', 'remarks', 'ai_tags'],
+    );
+    final batch = db.batch();
+    var count = 0;
+    for (final r in rows) {
+      final adult = AdultContentClassifier.isAdult(
+        title: (r['title'] as String?) ?? '',
+        typeName: (r['type_name'] as String?) ?? '',
+        remarks: (r['remarks'] as String?) ?? '',
+        aiTags: (r['ai_tags'] as String?) ?? '',
+      );
+      if (adult) {
+        batch.update(
+          'videos',
+          {'is_adult': 1},
+          where: 'source_id = ? AND vod_id = ?',
+          whereArgs: [r['source_id'], r['vod_id']],
+        );
+        count++;
+      }
+    }
+    if (count > 0) {
+      await batch.commit(noResult: true);
+    }
+  }
+
   // ---------- 影片索引 ----------
 
   Future<void> upsertVideos(List<VideoItem> items) async {
@@ -325,34 +374,71 @@ class CatalogDb {
     for (final v in items) {
       final norm = normalizeTitle(v.title);
       if (norm.isEmpty) continue;
-      batch.insert('videos', {
-        'source_id': v.sourceId,
-        'vod_id': v.id,
-        'normalized_title': norm,
-        'title': v.title,
-        'type_id': v.typeId,
-        'type_name': v.typeName,
-        'category_group': v.categoryGroup,
-        'poster': v.poster,
-        'slide_poster': v.slidePoster,
-        'remarks': v.remarks,
-        'year': v.year,
-        'area': v.area,
-        'rating': v.rating,
-        'vod_time': v.vodTime,
-        'actor': v.actor,
-        'director': v.director,
-        'lang': v.lang,
-        'updated_at': now,
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      final adult = v.isAdult ||
+          AdultContentClassifier.isAdult(
+            title: v.title,
+            typeName: v.typeName,
+            remarks: v.remarks,
+            aiTags: v.aiTags.join(','),
+          );
+      batch.rawInsert(
+        '''
+        INSERT INTO videos (
+          source_id, vod_id, normalized_title, title, type_id, type_name,
+          category_group, poster, slide_poster, remarks, year, area, rating,
+          vod_time, actor, director, lang, is_adult, ai_tags, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source_id, vod_id) DO UPDATE SET
+          normalized_title = excluded.normalized_title,
+          title = excluded.title,
+          type_id = excluded.type_id,
+          type_name = excluded.type_name,
+          category_group = excluded.category_group,
+          poster = CASE WHEN excluded.poster != '' THEN excluded.poster ELSE videos.poster END,
+          slide_poster = CASE WHEN excluded.slide_poster != '' THEN excluded.slide_poster ELSE videos.slide_poster END,
+          remarks = excluded.remarks,
+          year = CASE WHEN excluded.year != '' THEN excluded.year ELSE videos.year END,
+          area = CASE WHEN excluded.area != '' THEN excluded.area ELSE videos.area END,
+          rating = CASE WHEN excluded.rating != '' THEN excluded.rating ELSE videos.rating END,
+          vod_time = excluded.vod_time,
+          actor = CASE WHEN excluded.actor != '' THEN excluded.actor ELSE videos.actor END,
+          director = CASE WHEN excluded.director != '' THEN excluded.director ELSE videos.director END,
+          lang = CASE WHEN excluded.lang != '' THEN excluded.lang ELSE videos.lang END,
+          is_adult = MAX(videos.is_adult, excluded.is_adult),
+          updated_at = excluded.updated_at
+        ''',
+        [
+          v.sourceId,
+          v.id,
+          norm,
+          v.title,
+          v.typeId,
+          v.typeName,
+          v.categoryGroup,
+          v.poster,
+          v.slidePoster,
+          v.remarks,
+          v.year,
+          v.area,
+          v.rating,
+          v.vodTime,
+          v.actor,
+          v.director,
+          v.lang,
+          adult ? 1 : 0,
+          v.aiTags.join(','),
+          now,
+        ],
+      );
     }
     await batch.commit(noResult: true);
   }
 
-  /// 查询去重后的最新影片（自动过滤隐藏剧），支持按 `categoryGroup` 过滤与分页。
+  /// 查询去重后的最新影片（自动过滤隐藏剧；当 [excludeAdult] 为 true 时强制过滤成人内容）。
   Future<List<VideoItem>> queryVideos({
     String? categoryGroup,
     String? typeNameKeyword,
+    bool excludeAdult = true,
     int limit = 60,
     int offset = 0,
   }) async {
@@ -362,6 +448,9 @@ class CatalogDb {
     ];
     final args = <Object?>[];
 
+    if (excludeAdult) {
+      whereParts.add('is_adult = 0');
+    }
     if (categoryGroup != null && categoryGroup.isNotEmpty) {
       whereParts.add('category_group = ?');
       args.add(categoryGroup);
@@ -388,11 +477,11 @@ class CatalogDb {
     return rows.map(_rowToVideoItem).toList();
   }
 
-  /// 本地毫秒级搜索与多维度筛选（自动排除隐藏剧）。
-  /// 支持仅按类型/国家地区/年份筛选（keyword 可为空），也支持关键词 + 标签联合过滤。
+  /// 本地毫秒级搜索与多维度筛选（自动排除隐藏剧；[excludeAdult] 开启时强制过滤成人内容）。
   Future<List<VideoItem>> searchLocal(
     String keyword, {
     SearchFilter filter = const SearchFilter(),
+    bool excludeAdult = true,
     int limit = 160,
   }) async {
     if (!isOpen) return const [];
@@ -404,16 +493,21 @@ class CatalogDb {
     ];
     final args = <Object?>[];
 
+    if (excludeAdult) {
+      whereParts.add('is_adult = 0');
+    }
+
     if (q.isNotEmpty) {
       final pattern = '%$q%';
       final normPattern = '%${normalizeTitle(q)}%';
       whereParts.add(
         '(title LIKE ? OR normalized_title LIKE ? OR type_name LIKE ? '
-        'OR area LIKE ? OR actor LIKE ? OR director LIKE ? OR lang LIKE ?)',
+        'OR area LIKE ? OR actor LIKE ? OR director LIKE ? OR lang LIKE ? OR ai_tags LIKE ?)',
       );
       args.addAll([
         pattern,
         normPattern,
+        pattern,
         pattern,
         pattern,
         pattern,
@@ -559,13 +653,17 @@ class CatalogDb {
   }
 
   /// 获取某大类下本地已有的细分 `type_name` 列表（用于子分类芯片）。
-  Future<List<String>> distinctSubTypes(String categoryGroup) async {
+  Future<List<String>> distinctSubTypes(
+    String categoryGroup, {
+    bool excludeAdult = true,
+  }) async {
     if (!isOpen) return const [];
+    final adultClause = excludeAdult ? 'AND is_adult = 0' : '';
     final rows = await _requireDb.rawQuery(
       '''
       SELECT type_name, COUNT(DISTINCT normalized_title) AS cnt
       FROM videos
-      WHERE category_group = ? AND type_name != ''
+      WHERE category_group = ? AND type_name != '' $adultClause
       GROUP BY type_name
       ORDER BY cnt DESC
       LIMIT 16
@@ -573,6 +671,72 @@ class CatalogDb {
       [categoryGroup],
     );
     return rows.map((r) => r['type_name'] as String).toList();
+  }
+
+  // ---------- AI 批量打标签查询与回写 ----------
+
+  /// 拉取一批尚未经 AI 标注的去重影片。
+  Future<List<Map<String, Object?>>> queryUntaggedVideos({
+    int limit = 25,
+  }) async {
+    if (!isOpen) return const [];
+    return _requireDb.rawQuery(
+      '''
+      SELECT normalized_title, title, type_name, area, year, remarks, actor
+      FROM videos
+      WHERE ai_tagged = 0
+      GROUP BY normalized_title
+      ORDER BY updated_at DESC
+      LIMIT ?
+      ''',
+      [limit],
+    );
+  }
+
+  /// 批量写入 AI 标注结果（按 normalized_title 更新所有源的同片记录）。
+  Future<void> applyAiTagResults(
+    List<({String key, bool isAdult, List<String> tags})> results,
+  ) async {
+    if (!isOpen || results.isEmpty) return;
+    final batch = _requireDb.batch();
+    for (final r in results) {
+      final tagsStr = r.tags.where((e) => e.trim().isNotEmpty).join(',');
+      batch.rawUpdate(
+        '''
+        UPDATE videos
+        SET ai_tags = ?,
+            ai_tagged = 1,
+            is_adult = MAX(is_adult, ?)
+        WHERE normalized_title = ?
+        ''',
+        [tagsStr, r.isAdult ? 1 : 0, r.key],
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// 统计 AI 打标进度与成人内容标注数量。
+  Future<({int total, int tagged, int adultCount})> countTaggingStats() async {
+    if (!isOpen) return (total: 0, tagged: 0, adultCount: 0);
+    final rows = await _requireDb.rawQuery('''
+      SELECT
+        COUNT(DISTINCT normalized_title) AS total,
+        COUNT(DISTINCT CASE WHEN ai_tagged = 1 THEN normalized_title END) AS tagged,
+        COUNT(DISTINCT CASE WHEN is_adult = 1 THEN normalized_title END) AS adult_cnt
+      FROM videos
+    ''');
+    final r = rows.first;
+    return (
+      total: ((r['total'] as num?) ?? 0).toInt(),
+      tagged: ((r['tagged'] as num?) ?? 0).toInt(),
+      adultCount: ((r['adult_cnt'] as num?) ?? 0).toInt(),
+    );
+  }
+
+  /// 重置全部 AI 标注状态（保留本地规则成人标注）。
+  Future<void> resetAiTags() async {
+    if (!isOpen) return;
+    await _requireDb.rawUpdate("UPDATE videos SET ai_tags = '', ai_tagged = 0");
   }
 
   Future<int> countDistinctVideos() async {
@@ -617,6 +781,12 @@ class CatalogDb {
       actor: (r['actor'] as String?) ?? '',
       director: (r['director'] as String?) ?? '',
       lang: (r['lang'] as String?) ?? '',
+      isAdult: ((r['is_adult'] as num?) ?? 0).toInt() == 1,
+      aiTags: ((r['ai_tags'] as String?) ?? '')
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
     );
   }
 

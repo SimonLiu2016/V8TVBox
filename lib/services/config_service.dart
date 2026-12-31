@@ -4,14 +4,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/default_sources.dart';
 import '../models/models.dart';
+import 'ai_tagging_service.dart';
 import 'source_sync_service.dart';
 
-/// 源配置持久化：默认源清单 + 用户修改 + 远程订阅地址。
+/// 源配置持久化：默认源清单 + 用户修改 + 远程订阅地址 + 儿童保护 + AI 打标配置。
 class ConfigService {
   static const _key = 'tvbox.sources.v1';
   static const _searchHistoryKey = 'tvbox.searchHistory.v1';
   static const _recentPlayKey = 'tvbox.recentPlay.v1';
   static const _subscriptionUrlKey = 'v8tv.subscriptionUrl.v1';
+  static const _childProtectionKey = 'v8tv.childProtection.v1';
+  static const _childPinKey = 'v8tv.childPin.v1';
+  static const _aiTaggingKey = 'v8tv.aiTaggingConfig.v1';
 
   final SharedPreferences _prefs;
 
@@ -59,6 +63,39 @@ class ConfigService {
 
   Future<void> saveSubscriptionUrl(String url) async {
     await _prefs.setString(_subscriptionUrlKey, url.trim());
+  }
+
+  /// 儿童保护开关（默认开启 true）。
+  bool loadChildProtection() {
+    return _prefs.getBool(_childProtectionKey) ?? true;
+  }
+
+  Future<void> saveChildProtection(bool enabled) async {
+    await _prefs.setBool(_childProtectionKey, enabled);
+  }
+
+  /// 可选 4 位儿童保护 PIN 码（空字符串表示未设置密码）。
+  String loadChildPin() {
+    return _prefs.getString(_childPinKey) ?? '';
+  }
+
+  Future<void> saveChildPin(String pin) async {
+    await _prefs.setString(_childPinKey, pin.trim());
+  }
+
+  /// AI 给视频打标签配置。
+  AiTaggingConfig loadAiTaggingConfig() {
+    final raw = _prefs.getString(_aiTaggingKey);
+    if (raw == null || raw.isEmpty) return const AiTaggingConfig();
+    try {
+      return AiTaggingConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return const AiTaggingConfig();
+    }
+  }
+
+  Future<void> saveAiTaggingConfig(AiTaggingConfig cfg) async {
+    await _prefs.setString(_aiTaggingKey, jsonEncode(cfg.toJson()));
   }
 
   /// 搜索历史（最近在前，最多 20 条）。

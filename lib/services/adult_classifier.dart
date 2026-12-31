@@ -1,0 +1,88 @@
+/// 本地确定性成人内容识别规则（0ms，离线免费，用于入库实时初筛与远程流式兜底过滤）。
+class AdultContentClassifier {
+  static const List<String> _adultTypeKeywords = [
+    '伦理',
+    '成人',
+    '福利',
+    '情色',
+    '写真',
+    '里番',
+    '限制级',
+    '三级',
+    '色情',
+    '午夜',
+    '涩',
+    'av',
+    'r18',
+    '18+',
+    'nsfw',
+  ];
+
+  /// 标题/备注中的高置信度成人词组（避免误伤如「成人礼」「成年人」等正常影片）。
+  static const List<String> _adultTitleKeywords = [
+    '伦理片',
+    '成人片',
+    '成人电影',
+    '成人动漫',
+    '成人向',
+    '三级片',
+    '情色片',
+    '限制级',
+    '里番',
+    '无码',
+    '有码',
+    '中文字幕av',
+    'r18',
+    '18禁',
+    '福利姬',
+  ];
+
+  static const List<String> _adultTagKeywords = [
+    '成人',
+    '伦理',
+    '情色',
+    '限制级',
+    'r18',
+    '18+',
+    '里番',
+    '福利',
+  ];
+
+  /// 判断某部影片是否属于成人内容。
+  static bool isAdult({
+    required String title,
+    required String typeName,
+    String remarks = '',
+    String aiTags = '',
+  }) {
+    final typeLower = typeName.trim().toLowerCase();
+    if (typeLower.isNotEmpty) {
+      for (final kw in _adultTypeKeywords) {
+        if (typeLower.contains(kw)) return true;
+      }
+    }
+
+    final titleLower = title.trim().toLowerCase();
+    if (titleLower.isNotEmpty) {
+      for (final kw in _adultTitleKeywords) {
+        if (titleLower.contains(kw)) return true;
+      }
+    }
+
+    final remarksLower = remarks.trim().toLowerCase();
+    if (remarksLower.isNotEmpty) {
+      for (final kw in _adultTitleKeywords) {
+        if (remarksLower.contains(kw)) return true;
+      }
+    }
+
+    final tagsLower = aiTags.trim().toLowerCase();
+    if (tagsLower.isNotEmpty) {
+      for (final kw in _adultTagKeywords) {
+        if (tagsLower.contains(kw)) return true;
+      }
+    }
+
+    return false;
+  }
+}
