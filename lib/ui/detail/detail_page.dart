@@ -3,7 +3,6 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../data/maccms_client.dart';
 import '../../models/models.dart';
 import '../../services/player_window_service.dart';
 import '../../services/window_service.dart';
@@ -46,34 +45,16 @@ class _DetailPageState extends State<DetailPage> {
       latestRemarks: widget.item.remarks,
     );
 
-    var src = state.sources
-        .where((s) => s.id == widget.item.sourceId)
-        .cast<Source?>()
-        .firstWhere((s) => s != null && s.enabled, orElse: () => null);
-    src ??= state.enabledSources.firstOrNull;
-    if (src == null) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = '无可用源';
-      });
-      return;
-    }
     try {
-      final raw = await state.fetchDetail(src, widget.item.id);
-      final sources = parsePlaySources(
-        playUrl: raw.playUrl,
-        playFrom: raw.playFrom,
-        playNote: raw.playNote,
-      );
+      final aggregated = await state.fetchAggregatedDetail(widget.item);
       if (!mounted) return;
       await state.markFollowingRead(
-        raw.title.isNotEmpty ? raw.title : widget.item.title,
-        latestRemarks: raw.remarks,
+        aggregated.title.isNotEmpty ? aggregated.title : widget.item.title,
+        latestRemarks: aggregated.remarks,
       );
       if (!mounted) return;
       setState(() {
-        _detail = raw.copyWith(playSources: sources);
+        _detail = aggregated;
         _sourceIdx = 0;
         _loading = false;
       });

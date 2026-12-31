@@ -493,6 +493,27 @@ class Episode {
         u.contains('.ts');
   }
 
+  /// 是否为不可直接播放的官采视频网站网页链接（如腾讯/优酷/爱奇艺/B站/芒果等）
+  bool get isOfficialWebPage {
+    if (isDirect) return false;
+    final host = (Uri.tryParse(url.trim())?.host ?? '').toLowerCase();
+    if (host.isEmpty) return false;
+    const officialHosts = [
+      'qq.com',
+      'iqiyi.com',
+      'qiyi.com',
+      'youku.com',
+      'bilibili.com',
+      'mgtv.com',
+      'le.com',
+      'sohu.com',
+      '1905.com',
+      'pptv.com',
+      'ixigua.com',
+    ];
+    return officialHosts.any((h) => host == h || host.endsWith('.$h'));
+  }
+
   @override
   bool operator ==(Object other) =>
       other is Episode && other.url == url && other.name == name;
@@ -509,6 +530,13 @@ class PlaySource {
   const PlaySource({required this.name, required this.episodes});
 
   bool get hasContent => episodes.isNotEmpty;
+
+  /// 该线路是否包含至少一条可直接播放的媒体流（.m3u8 / .mp4 等）
+  bool get hasDirectEpisodes => episodes.any((e) => e.isDirect);
+
+  /// 该线路是否全部由官采网页链接组成（无任何可直链播放分集）
+  bool get isAllOfficialWebPages =>
+      episodes.isNotEmpty && episodes.every((e) => e.isOfficialWebPage);
 }
 
 /// 视频详情（含完整元数据与线路）

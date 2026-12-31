@@ -596,6 +596,92 @@ class AppState extends ChangeNotifier {
     return detail;
   }
 
+  /// 详情页跨源并发聚合：按标准化片名从本地索引找出同片在所有已启用源中的 `(sourceId, vodId)`，
+  /// 并发拉取并合并所有源的可播线路（自动过滤官采网页链接，并将 .m3u8/.mp4 直链置顶）。
+  Future<VideoDetail> fetchAggregatedDetail(VideoItem item) async {
+    final enabledMap = <String, Source>{
+      for (final s in enabledSources) s.id: s,
+    };
+    final refs = <({Source source, int vodId})>[];
+    final seenSourceIds = <String>{};
+
+    // 1. 先从本地 SQLite 查出同片在各源的引用（按用户源优先级排序）
+    final dbRefs = await catalogDb.findSourceRefsByTitle(item.title);
+    final refMap = <String, int>{
+      for (final r in dbRefs) r.sourceId: r.vodId,
+    };
+    if (item.sourceId.isNotEmpty && item.id > 0) {
+      refMap.putIfAbsent(item.sourceId, () => item.id);
+    }
+
+    for (final s in enabledSources) {
+      final vid = refMap[s.id];
+      if (vid != null && seenSourceIds.add(s.id)) {
+        refs.add((source: s, vodId: vid));
+      }
+    }
+    if (refs.isEmpty && enabledMap.isNotEmpty && item.id > 0) {
+      refs.add((source: enabledSources.first, vodId: item.id));
+    }
+    if (refs.isEmpty) {
+      throw StateError('无可用视频源');
+    }
+
+    // 最多并发拉取前 6 个高优源，兼顾秒开与多源兜底
+    final targets = refs.take(6).toList();
+    final fetched = await Future.wait(
+      targets.map((t) async {
+        try {
+          final raw = await fetchDetail(t.source, t.vodId);
+          final parsed = parsePlaySources(
+            playUrl: raw.playUrl,
+            playFrom: raw.playFrom,
+            playNote: raw.playNote,
+          );
+          return (source: t.source, detail: raw, lines: parsed);
+        } catch (_) {
+          return null;
+        }
+      }),
+    );
+
+    final valid = fetched.whereType<({Source source, VideoDetail detail, List<PlaySource> lines})>().toList();
+    if (valid.isEmpty) {
+      throw StateError('所有候选源均加载失败，请稍后重试');
+    }
+
+    // 选元数据最完整的一条作为详情展示主体（优先有简介、海报、导演/主演者）
+    valid.sort((a, b) {
+      int score(VideoDetail d, List<PlaySource> lines) =>
+          (lines.any((l) => l.hasDirectEpisodes) ? 100 : 0) +
+          (d.poster.isNotEmpty ? 20 : 0) +
+          (d.blurb.isNotEmpty ? 15 : 0) +
+          (d.actor.isNotEmpty ? 10 : 0) +
+          (d.director.isNotEmpty ? 10 : 0);
+      return score(b.detail, b.lines).compareTo(score(a.detail, a.lines));
+    });
+    final primary = valid.first.detail;
+
+    // 合并所有源的可播线路（多源时附带源名称前缀，并按首集 URL 去重、直链置顶）
+    final multiSource = valid.where((v) => v.lines.isNotEmpty).length > 1;
+    final seenFirstUrls = <String>{};
+    final mergedLines = <PlaySource>[];
+    for (final v in valid) {
+      for (final line in v.lines) {
+        final firstUrl = line.episodes.isNotEmpty ? line.episodes.first.url : '';
+        if (firstUrl.isNotEmpty && !seenFirstUrls.add(firstUrl)) continue;
+        final displayName = multiSource
+            ? '${v.source.name} · ${line.name}'
+            : line.name;
+        mergedLines.add(PlaySource(name: displayName, episodes: line.episodes));
+      }
+    }
+
+    final directLines = mergedLines.where((l) => l.hasDirectEpisodes).toList();
+    final otherLines = mergedLines.where((l) => !l.hasDirectEpisodes).toList();
+    return primary.copyWith(playSources: [...directLines, ...otherLines]);
+  }
+
   // ---------- 儿童保护与 AI 打标 ----------
 
   Future<void> setChildProtection(bool enabled) async {

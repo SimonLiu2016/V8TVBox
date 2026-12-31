@@ -680,6 +680,35 @@ class CatalogDb {
     return rows.map((r) => r['type_name'] as String).toList();
   }
 
+  /// 查询同一影片（按标准化片名）在本地索引中所有来源源的 `(sourceId, vodId)` 引用，
+  /// 用于详情页跨源并发聚合可播线路。
+  Future<List<({String sourceId, int vodId})>> findSourceRefsByTitle(
+    String title,
+  ) async {
+    if (!isOpen) return const [];
+    final norm = normalizeTitle(title);
+    if (norm.isEmpty) return const [];
+    final rows = await _requireDb.rawQuery(
+      '''
+      SELECT source_id, vod_id
+      FROM videos
+      WHERE normalized_title = ?
+      ORDER BY updated_at DESC
+      ''',
+      [norm],
+    );
+    final seen = <String>{};
+    final out = <({String sourceId, int vodId})>[];
+    for (final r in rows) {
+      final sid = (r['source_id'] as String?) ?? '';
+      final vid = ((r['vod_id'] as num?) ?? 0).toInt();
+      if (sid.isNotEmpty && vid > 0 && seen.add(sid)) {
+        out.add((sourceId: sid, vodId: vid));
+      }
+    }
+    return out;
+  }
+
   /// 统计本地索引中高频 AI 语义标签（按去重片名聚合，自动遵循儿童保护开关）。
   Future<List<({String tag, int count})>> topAiTags({
     bool excludeAdult = true,

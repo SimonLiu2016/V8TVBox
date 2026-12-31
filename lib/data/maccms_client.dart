@@ -246,9 +246,16 @@ List<PlaySource> parsePlaySources({
     final note = i < playNote.split('\$\$\$').length
         ? playNote.split('\$\$\$')[i]
         : '';
-    result.add(
-      PlaySource(name: fromName.isEmpty ? note : fromName, episodes: eps),
+    final ps = PlaySource(
+      name: fromName.isEmpty ? note : fromName,
+      episodes: eps,
     );
+    // 自动过滤纯官采网页线路（如 qq / youku / bilibili / qiyi 网页地址，mpv 无法直接解析）
+    if (ps.isAllOfficialWebPages) continue;
+    result.add(ps);
   }
-  return result;
+  // 稳定排序：将包含 .m3u8 / .mp4 等直链的线路排在最前，非直链分享页排在后
+  final directLines = result.where((p) => p.hasDirectEpisodes).toList();
+  final otherLines = result.where((p) => !p.hasDirectEpisodes).toList();
+  return [...directLines, ...otherLines];
 }

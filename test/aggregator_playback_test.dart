@@ -742,5 +742,19 @@ high/index.m3u8
       expect(top.map((e) => e.tag).toList(), ['悬疑', '犯罪', '动作']);
       expect(top.first.count, 2);
     });
+
+    test('parsePlaySources 自动过滤官采网页线路并将 .m3u8 直链置顶', () {
+      final parsed = parsePlaySources(
+        playUrl:
+            '原声版\$https://v.qq.com/x/cover/abc.html'
+            '\$\$\$HD\$https://share.example.com/share/12345'
+            '\$\$\$HD\$https://v15.wsyzym3u8.com/video/index.m3u8'
+            '\$\$\$正片\$https://www.iqiyi.com/v_12345.html',
+        playFrom: 'qq\$\$\$feifan\$\$\$wsym3u8\$\$\$qiyi',
+        playNote: '',
+      );
+      expect(parsed.map((p) => p.name).toList(), ['wsym3u8', 'feifan']);
+      expect(parsed.first.hasDirectEpisodes, isTrue);
+    });
   });
 }
