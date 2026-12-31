@@ -3,8 +3,10 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../state/app_state.dart';
 import '../ui/player/player_page.dart';
 
 /// 主窗口与独立原生播放窗口之间传递的播放任务载荷。
@@ -14,11 +16,15 @@ class PlayerLaunchPayload {
   final int sourceIndex;
   final int episodeIndex;
 
+  /// 已下载剧集的本地文件路径映射（ep.url -> 本地绝对路径），实现本地优先播放。
+  final Map<String, String> localPaths;
+
   const PlayerLaunchPayload({
     required this.detail,
     required this.allSources,
     required this.sourceIndex,
     required this.episodeIndex,
+    this.localPaths = const {},
   });
 
   PlaySource get currentSource {
@@ -68,6 +74,7 @@ class PlayerLaunchPayload {
         .toList(),
     'sourceIndex': sourceIndex,
     'episodeIndex': episodeIndex,
+    'localPaths': localPaths,
   };
 
   factory PlayerLaunchPayload.fromJson(Map<String, dynamic> json) {
@@ -106,11 +113,17 @@ class PlayerLaunchPayload {
       sourceId: d['sourceId'] as String? ?? '',
     );
 
+    final rawLocal = json['localPaths'] as Map<String, dynamic>?;
+    final localPaths = rawLocal == null
+        ? const <String, String>{}
+        : rawLocal.map((k, v) => MapEntry(k, v.toString()));
+
     return PlayerLaunchPayload(
       detail: detail,
       allSources: sources,
       sourceIndex: (json['sourceIndex'] as num?)?.toInt() ?? 0,
       episodeIndex: (json['episodeIndex'] as num?)?.toInt() ?? 0,
+      localPaths: localPaths,
     );
   }
 
@@ -139,6 +152,7 @@ class PlayerWindowService {
     required Episode episode,
     List<PlaySource>? allSources,
     int initialSourceIndex = 0,
+    Map<String, String>? localPaths,
   }) async {
     final sources = allSources != null && allSources.isNotEmpty
         ? allSources
@@ -148,6 +162,27 @@ class PlayerWindowService {
     var epIdx = eps.indexWhere((e) => e.url == episode.url);
     if (epIdx < 0) epIdx = 0;
 
+    // 自动检查本地已下载文件（本地优先播放）
+    final resolvedLocalPaths = <String, String>{...?localPaths};
+    try {
+      final appState = context.read<AppState>();
+      for (final s in sources) {
+        for (final ep in s.episodes) {
+          if (resolvedLocalPaths.containsKey(ep.url)) continue;
+          final path = await appState.downloads.findLocalPlayable(
+            detail.id,
+            ep.name,
+            ep.url,
+          );
+          if (path != null) {
+            resolvedLocalPaths[ep.url] = path;
+          }
+        }
+      }
+    } catch (_) {
+      // 无 Provider 环境（如单测）静默跳过
+    }
+
     if (Platform.isMacOS) {
       try {
         final payload = PlayerLaunchPayload(
@@ -155,6 +190,7 @@ class PlayerWindowService {
           allSources: sources,
           sourceIndex: safeSrcIdx,
           episodeIndex: epIdx,
+          localPaths: resolvedLocalPaths,
         );
         final opened = await _mainChannel.invokeMethod<bool>(
           'openPlayer',
@@ -178,6 +214,7 @@ class PlayerWindowService {
           episode: episode,
           allSources: sources,
           initialSourceIndex: safeSrcIdx,
+          localPaths: resolvedLocalPaths,
         ),
       ),
     );

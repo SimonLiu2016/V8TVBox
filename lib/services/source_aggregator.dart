@@ -53,6 +53,115 @@ class SourceAggregator {
     return _aggregate((s) => client.search(s, keyword, page: page), sources);
   }
 
+  /// 流式增量聚合列表：最快响应的源先返回结果，后续源陆续合并去重，不死等慢源。
+  Stream<AggregatedItems> streamList({
+    required List<Source> sources,
+    int page = 1,
+    int? categoryId,
+    Set<String> hiddenKeys = const {},
+  }) {
+    return _streamAggregate(
+      (s) => client.getList(s, page: page, categoryId: categoryId),
+      sources,
+      hiddenKeys: hiddenKeys,
+    );
+  }
+
+  /// 流式增量聚合搜索：首个健康源响应即推送首批结果，避免长时间转圈。
+  Stream<AggregatedItems> streamSearch({
+    required List<Source> sources,
+    required String keyword,
+    int page = 1,
+    Set<String> hiddenKeys = const {},
+  }) {
+    return _streamAggregate(
+      (s) => client.search(s, keyword, page: page),
+      sources,
+      hiddenKeys: hiddenKeys,
+    );
+  }
+
+  Stream<AggregatedItems> _streamAggregate(
+    Future<SourceListResult> Function(Source) fetch,
+    List<Source> sources, {
+    Set<String> hiddenKeys = const {},
+  }) async* {
+    final enabled = sources.where((s) => s.enabled).toList()
+      ..sort((a, b) => a.priority.compareTo(b.priority));
+    if (enabled.isEmpty) {
+      yield const AggregatedItems(
+        items: [],
+        succeededSources: 0,
+        failedSources: 0,
+      );
+      return;
+    }
+
+    final controller = StreamController<AggregatedItems>();
+    final merged = <String, VideoItem>{};
+    var succeeded = 0;
+    var failed = 0;
+    final queue = List<Source>.from(enabled);
+    final workerCount = (concurrency < 8 ? 8 : concurrency).clamp(
+      1,
+      enabled.length,
+    );
+
+    void emitSnapshot() {
+      if (controller.isClosed) return;
+      var items = merged.values.toList();
+      if (maxResults != null && items.length > maxResults!) {
+        items = items.take(maxResults!).toList();
+      }
+      controller.add(
+        AggregatedItems(
+          items: items,
+          succeededSources: succeeded,
+          failedSources: failed,
+        ),
+      );
+    }
+
+    final workers = List.generate(workerCount, (_) async {
+      while (queue.isNotEmpty && !controller.isClosed) {
+        final src = queue.removeAt(0);
+        try {
+          final r = await fetch(src).timeout(const Duration(seconds: 6));
+          if (r.hasError) {
+            failed++;
+          } else {
+            succeeded++;
+            var changed = false;
+            for (final item in r.items) {
+              final key = normalizeTitle(item.title);
+              if (key.isEmpty || hiddenKeys.contains(key)) continue;
+              final existing = merged[key];
+              if (existing == null ||
+                  completeness(item) > completeness(existing)) {
+                merged[key] = item;
+                changed = true;
+              }
+            }
+            if (changed || succeeded == 1) {
+              emitSnapshot();
+            }
+          }
+        } catch (_) {
+          failed++;
+        }
+      }
+    });
+
+    Future.wait(workers).whenComplete(() {
+      emitSnapshot();
+      if (!controller.isClosed) {
+        controller.close();
+      }
+    });
+
+    yield* controller.stream;
+  }
+
   Future<AggregatedItems> _aggregate(
     Future<SourceListResult> Function(Source) fetch,
     List<Source> sources,

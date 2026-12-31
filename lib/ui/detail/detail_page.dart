@@ -11,7 +11,7 @@ import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/poster_image.dart';
 
-/// 独立沉浸式详情页：无标题栏顶栏 + 电影感背景海报 + 完整元数据 + 内联线路/选集网格。
+/// 独立沉浸式详情页：无标题栏顶栏 + 电影感背景海报 + 收藏/追剧/隐藏操作 + 内联线路/选集与离线下载。
 class DetailPage extends StatefulWidget {
   final VideoItem item;
 
@@ -39,12 +39,19 @@ class _DetailPageState extends State<DetailPage> {
       _error = null;
     });
     final state = context.read<AppState>();
+    // 打开详情页即自动清除追剧「有更新」未读标签
+    await state.markFollowingRead(
+      widget.item.title,
+      latestRemarks: widget.item.remarks,
+    );
+
     var src = state.sources
         .where((s) => s.id == widget.item.sourceId)
         .cast<Source?>()
         .firstWhere((s) => s != null && s.enabled, orElse: () => null);
     src ??= state.enabledSources.firstOrNull;
     if (src == null) {
+      if (!mounted) return;
       setState(() {
         _loading = false;
         _error = '无可用源';
@@ -57,6 +64,11 @@ class _DetailPageState extends State<DetailPage> {
         playUrl: raw.playUrl,
         playFrom: raw.playFrom,
         playNote: raw.playNote,
+      );
+      if (!mounted) return;
+      await state.markFollowingRead(
+        raw.title.isNotEmpty ? raw.title : widget.item.title,
+        latestRemarks: raw.remarks,
       );
       if (!mounted) return;
       setState(() {
@@ -85,7 +97,6 @@ class _DetailPageState extends State<DetailPage> {
       backgroundColor: TVBoxColors.background,
       body: Stack(
         children: [
-          // 顶部沉浸式背景海报
           Positioned(
             top: 0,
             left: 0,
@@ -117,11 +128,9 @@ class _DetailPageState extends State<DetailPage> {
               ],
             ),
           ),
-          // 正文内容
           Positioned.fill(
             child: Column(
               children: [
-                // 无标题栏顶栏（含红黄绿交通灯安全区 + 窗口拖拽）
                 GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onPanStart: (_) => WindowService.startDrag(),
@@ -169,6 +178,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _content(String posterUrl) {
+    final state = context.watch<AppState>();
     if (_loading) {
       return const Center(
         child: CircularProgressIndicator(color: TVBoxColors.accent),
@@ -195,12 +205,29 @@ class _DetailPageState extends State<DetailPage> {
         ? d.playSources[_sourceIdx.clamp(0, d.playSources.length - 1)]
         : null;
 
+    final itemSnapshot = VideoItem(
+      id: d.id,
+      title: d.title,
+      typeId: widget.item.typeId,
+      typeName: d.typeName.isNotEmpty ? d.typeName : widget.item.typeName,
+      poster: posterUrl,
+      slidePoster: widget.item.slidePoster,
+      remarks: d.remarks.isNotEmpty ? d.remarks : widget.item.remarks,
+      year: d.year,
+      area: d.area,
+      rating: d.rating,
+      sourceId: d.sourceId.isNotEmpty ? d.sourceId : widget.item.sourceId,
+    );
+
+    final isFav = state.isFavorite(itemSnapshot);
+    final isFollowing = state.isFollowing(itemSnapshot);
+    final isHidden = state.isHidden(itemSnapshot);
+
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(40, 16, 40, 48),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 头部：海报 + 核心元数据 + 播放操作
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -251,7 +278,10 @@ class _DetailPageState extends State<DetailPage> {
                       ],
                     ),
                     const SizedBox(height: 20),
-                    Row(
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         FilledButton.icon(
                           icon: const Icon(Icons.play_arrow_rounded, size: 24),
@@ -266,7 +296,7 @@ class _DetailPageState extends State<DetailPage> {
                             backgroundColor: Colors.white,
                             foregroundColor: Colors.black,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 28,
+                              horizontal: 26,
                               vertical: 14,
                             ),
                             shape: RoundedRectangleBorder(
@@ -275,15 +305,88 @@ class _DetailPageState extends State<DetailPage> {
                           ),
                           onPressed: _playFirst,
                         ),
-                        const SizedBox(width: 12),
-                        if (hasSources)
-                          Text(
-                            '共 ${d.playSources.length} 条线路 · 独立窗口播放',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: TVBoxColors.textSecondary,
+                        // 收藏按钮
+                        OutlinedButton.icon(
+                          icon: Icon(
+                            isFav
+                                ? Icons.bookmark_rounded
+                                : Icons.bookmark_border_rounded,
+                            size: 18,
+                          ),
+                          label: Text(isFav ? '已收藏' : '收藏'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: isFav
+                                ? TVBoxColors.accent
+                                : Colors.white,
+                            side: BorderSide(
+                              color: isFav
+                                  ? TVBoxColors.accent
+                                  : Colors.white24,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 13,
                             ),
                           ),
+                          onPressed: () => state.toggleFavorite(itemSnapshot),
+                        ),
+                        // 追剧按钮
+                        OutlinedButton.icon(
+                          icon: Icon(
+                            isFollowing
+                                ? Icons.notifications_active_rounded
+                                : Icons.notifications_none_rounded,
+                            size: 18,
+                          ),
+                          label: Text(isFollowing ? '追剧中' : '追剧'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: isFollowing
+                                ? const Color(0xFFFBBF24)
+                                : Colors.white,
+                            side: BorderSide(
+                              color: isFollowing
+                                  ? const Color(0xFFFBBF24)
+                                  : Colors.white24,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 13,
+                            ),
+                          ),
+                          onPressed: () => state.toggleFollow(itemSnapshot),
+                        ),
+                        // 隐藏按钮
+                        OutlinedButton.icon(
+                          icon: Icon(
+                            isHidden
+                                ? Icons.visibility_rounded
+                                : Icons.visibility_off_outlined,
+                            size: 18,
+                          ),
+                          label: Text(isHidden ? '取消隐藏' : '隐藏此剧'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: TVBoxColors.textSecondary,
+                            side: const BorderSide(color: Colors.white24),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 13,
+                            ),
+                          ),
+                          onPressed: () async {
+                            if (isHidden) {
+                              await state.unhideItem(itemSnapshot.title);
+                            } else {
+                              await state.hideItem(itemSnapshot);
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('已加入隐藏列表，可在「我的片单 → 已隐藏」恢复'),
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                        ),
                       ],
                     ),
                     const SizedBox(height: 20),
@@ -305,7 +408,7 @@ class _DetailPageState extends State<DetailPage> {
               ),
             ],
           ),
-          // 内联线路与选集网格
+          // 内联线路与选集网格（含单集下载按钮与本地已下载标识）
           if (hasSources && activeSource != null) ...[
             const SizedBox(height: 36),
             const Divider(color: TVBoxColors.divider),
@@ -352,26 +455,104 @@ class _DetailPageState extends State<DetailPage> {
               runSpacing: 10,
               children: List.generate(activeSource.episodes.length, (i) {
                 final ep = activeSource.episodes[i];
-                return SizedBox(
-                  width: 112,
-                  height: 40,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      backgroundColor: TVBoxColors.surface,
-                      side: const BorderSide(color: TVBoxColors.divider),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
+                final dlTask = state.downloads.findTask(d.id, ep.name, ep.url);
+                final downloaded = dlTask?.isCompleted ?? false;
+                final downloading = dlTask?.isActive ?? false;
+
+                return Container(
+                  width: 148,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: TVBoxColors.surface,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: downloaded
+                          ? const Color(0xFF1DB954).withValues(alpha: 0.65)
+                          : TVBoxColors.divider,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: const BorderRadius.horizontal(
+                            left: Radius.circular(6),
+                          ),
+                          onTap: () => _openPlayer(d, activeSource, ep),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                ep.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                    onPressed: () => _openPlayer(d, activeSource, ep),
-                    child: Text(
-                      ep.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13),
-                    ),
+                      // 下载 / 进度 / 已下载标识
+                      Tooltip(
+                        message: downloaded
+                            ? '已下载（点击左侧优先播放本地视频）'
+                            : downloading
+                            ? '下载中 ${(dlTask!.progress * 100).round()}%'
+                            : '离线下载本集',
+                        child: InkWell(
+                          borderRadius: const BorderRadius.horizontal(
+                            right: Radius.circular(6),
+                          ),
+                          onTap: downloaded || downloading
+                              ? null
+                              : () {
+                                  state.downloads.enqueue(
+                                    detail: d,
+                                    source: activeSource,
+                                    episode: ep,
+                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('已开始下载：${d.title} ${ep.name}'),
+                                    ),
+                                  );
+                                },
+                          child: SizedBox(
+                            width: 34,
+                            height: 42,
+                            child: Center(
+                              child: downloaded
+                                  ? const Icon(
+                                      Icons.offline_pin_rounded,
+                                      size: 16,
+                                      color: Color(0xFF4ADE80),
+                                    )
+                                  : downloading
+                                  ? SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        value: dlTask!.progress > 0
+                                            ? dlTask.progress
+                                            : null,
+                                        strokeWidth: 2,
+                                        color: TVBoxColors.accent,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.download_rounded,
+                                      size: 16,
+                                      color: TVBoxColors.textSecondary,
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 );
               }),

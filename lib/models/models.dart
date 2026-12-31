@@ -97,6 +97,41 @@ class Category {
   int get hashCode => Object.hash(id, parentId);
 }
 
+/// 将各采集站五花八门的分类名归一化为统一大类标识。
+///
+/// 返回：`movie` | `drama` | `variety` | `anime` | `other`。
+String classifyCategoryGroup(String typeName) {
+  final t = typeName.trim().toLowerCase();
+  if (t.isEmpty) return 'other';
+  if (t.contains('动漫') ||
+      t.contains('动画') ||
+      t.contains('番剧') ||
+      t.contains('二次元')) {
+    return 'anime';
+  }
+  if (t.contains('综艺') || t.contains('真人秀') || t.contains('脱口秀')) {
+    return 'variety';
+  }
+  if (t.contains('剧') ||
+      t.contains('美剧') ||
+      t.contains('韩剧') ||
+      t.contains('日剧') ||
+      t.contains('港剧') ||
+      t.contains('台剧') ||
+      t.contains('泰剧') ||
+      t.contains('国产')) {
+    return 'drama';
+  }
+  if (t.contains('电影') ||
+      t.contains('片') ||
+      t.contains('影') ||
+      t.contains('4k') ||
+      t.contains('蓝光')) {
+    return 'movie';
+  }
+  return 'other';
+}
+
 /// 列表/搜索返回的视频条目
 class VideoItem {
   final int id;
@@ -104,11 +139,13 @@ class VideoItem {
   final int typeId;
   final String typeName;
   final String poster;
+  final String slidePoster; // 横版轮播图（若有）
   final String remarks; // 更新状态，如「更新至第05集」
   final String year;
   final String area;
   final String rating; // 评分字符串
   final String sourceId; // 来源 key
+  final String vodTime; // 采集站更新时间字符串
 
   const VideoItem({
     required this.id,
@@ -116,14 +153,18 @@ class VideoItem {
     required this.typeId,
     required this.typeName,
     required this.poster,
+    this.slidePoster = '',
     required this.remarks,
     required this.year,
     required this.area,
     required this.rating,
     required this.sourceId,
+    this.vodTime = '',
   });
 
-  /// 从 Maccms list 项解析
+  String get categoryGroup => classifyCategoryGroup(typeName);
+
+  /// 从 Maccms list/videolist 项解析
   factory VideoItem.fromListJson(
     Map<String, dynamic> json, {
     String sourceId = '',
@@ -134,11 +175,13 @@ class VideoItem {
       typeId: _int(json['type_id']),
       typeName: _str(json['type_name']),
       poster: _str(json['vod_pic']),
+      slidePoster: _str(json['vod_pic_slide']),
       remarks: _str(json['vod_remarks']),
       year: _str(json['vod_year']),
       area: _str(json['vod_area']),
       rating: _str(json['vod_score']),
       sourceId: sourceId,
+      vodTime: _str(json['vod_time']),
     );
   }
 
@@ -148,11 +191,13 @@ class VideoItem {
     'typeId': typeId,
     'typeName': typeName,
     'poster': poster,
+    'slidePoster': slidePoster,
     'remarks': remarks,
     'year': year,
     'area': area,
     'rating': rating,
     'sourceId': sourceId,
+    'vodTime': vodTime,
   };
 
   factory VideoItem.fromJson(Map<String, dynamic> json) => VideoItem(
@@ -161,11 +206,13 @@ class VideoItem {
     typeId: (json['typeId'] as num?)?.toInt() ?? 0,
     typeName: json['typeName'] as String? ?? '',
     poster: json['poster'] as String? ?? '',
+    slidePoster: json['slidePoster'] as String? ?? '',
     remarks: json['remarks'] as String? ?? '',
     year: json['year'] as String? ?? '',
     area: json['area'] as String? ?? '',
     rating: json['rating'] as String? ?? '',
     sourceId: json['sourceId'] as String? ?? '',
+    vodTime: json['vodTime'] as String? ?? '',
   );
 }
 

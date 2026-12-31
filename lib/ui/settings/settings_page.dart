@@ -5,7 +5,7 @@ import '../../models/models.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 
-/// 设置页：源管理（启用/排序/增删/测试），无重复 AppBar。
+/// 设置页：本地索引与后台异步采集控制 + 视频源管理（启用/排序/增删/测试）。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -17,6 +17,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final crawler = state.crawler;
 
     return ColoredBox(
       color: TVBoxColors.background,
@@ -25,12 +26,109 @@ class _SettingsPageState extends State<SettingsPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(36, 16, 36, 40),
           children: [
+            // 本地索引与后台异步采集控制卡片
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: TVBoxColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: TVBoxColors.divider),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.storage_rounded,
+                        color: TVBoxColors.accent,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          '本地影片索引与后台异步采集',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (crawler.running)
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: TVBoxColors.accent,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '已缓存 ${crawler.indexedCount} 部去重影片（仅存文本元数据，不占大图/视频空间）· 当前深度：每源 ${crawler.maxBackfillPages} 页',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: TVBoxColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '状态：${crawler.statusText}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: TVBoxColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        icon: Icon(
+                          crawler.paused
+                              ? Icons.play_arrow_rounded
+                              : Icons.pause_rounded,
+                          size: 18,
+                        ),
+                        label: Text(crawler.paused ? '恢复采集' : '暂停采集'),
+                        onPressed: () {
+                          if (crawler.paused) {
+                            crawler.resume();
+                          } else {
+                            crawler.pause();
+                          }
+                        },
+                      ),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.sync_rounded, size: 17),
+                        label: const Text('立即增量同步'),
+                        onPressed: crawler.running ? null : crawler.startSync,
+                      ),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.layers_outlined, size: 17),
+                        label: const Text('继续深采 +10 页'),
+                        onPressed: crawler.crawlMorePages,
+                      ),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.delete_sweep_outlined, size: 17),
+                        label: const Text('清空重建索引'),
+                        onPressed: crawler.rebuild,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 28),
             Row(
               children: [
                 const Expanded(
                   child: Text(
                     '视频源管理',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
                   ),
                 ),
                 FilledButton.icon(

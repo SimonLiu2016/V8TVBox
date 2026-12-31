@@ -8,8 +8,16 @@ import 'poster_image.dart';
 class VideoCard extends StatefulWidget {
   final VideoItem item;
   final VoidCallback? onTap;
+  final bool hasUpdate;
+  final VoidCallback? onHide;
 
-  const VideoCard({super.key, required this.item, this.onTap});
+  const VideoCard({
+    super.key,
+    required this.item,
+    this.onTap,
+    this.hasUpdate = false,
+    this.onHide,
+  });
 
   @override
   State<VideoCard> createState() => _VideoCardState();
@@ -89,6 +97,54 @@ class _VideoCardState extends State<VideoCard> {
                     fit: StackFit.expand,
                     children: [
                       V8PosterImage(imageUrl: widget.item.poster),
+                      // 左上角追剧「有更新」徽标
+                      if (widget.hasUpdate)
+                        Positioned(
+                          top: 8,
+                          left: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: TVBoxColors.accent,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              '有更新',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      // Hover 时左上角隐藏按钮（无更新徽标时或偏移展示）
+                      if (_hovered && widget.onHide != null)
+                        Positioned(
+                          top: widget.hasUpdate ? 32 : 8,
+                          left: 8,
+                          child: Tooltip(
+                            message: '隐藏此剧（不再显示）',
+                            child: GestureDetector(
+                              onTap: widget.onHide,
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.72),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.visibility_off_outlined,
+                                  size: 13,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       // 右上角更新状态/画质角标
                       if (widget.item.remarks.isNotEmpty)
                         Positioned(
@@ -210,8 +266,16 @@ class _VideoCardState extends State<VideoCard> {
 class PosterCard extends StatefulWidget {
   final VideoItem item;
   final VoidCallback? onTap;
+  final bool hasUpdate;
+  final VoidCallback? onHide;
 
-  const PosterCard({super.key, required this.item, this.onTap});
+  const PosterCard({
+    super.key,
+    required this.item,
+    this.onTap,
+    this.hasUpdate = false,
+    this.onHide,
+  });
 
   @override
   State<PosterCard> createState() => _PosterCardState();
@@ -292,6 +356,52 @@ class _PosterCardState extends State<PosterCard> {
                       fit: StackFit.expand,
                       children: [
                         V8PosterImage(imageUrl: widget.item.poster),
+                        if (widget.hasUpdate)
+                          Positioned(
+                            top: 6,
+                            left: 6,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: TVBoxColors.accent,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text(
+                                '有更新',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (_hovered && widget.onHide != null)
+                          Positioned(
+                            top: widget.hasUpdate ? 30 : 6,
+                            left: 6,
+                            child: Tooltip(
+                              message: '隐藏此剧（不再显示）',
+                              child: GestureDetector(
+                                onTap: widget.onHide,
+                                child: Container(
+                                  padding: const EdgeInsets.all(4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.72),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.visibility_off_outlined,
+                                    size: 13,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         if (widget.item.remarks.isNotEmpty)
                           Positioned(
                             top: 6,

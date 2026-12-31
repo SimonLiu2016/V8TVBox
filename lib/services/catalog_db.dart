@@ -1,0 +1,681 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
+
+import '../models/models.dart';
+import 'source_aggregator.dart';
+
+/// 追剧条目（含更新检测状态）。
+class FollowingEntry {
+  final String normalizedTitle;
+  final VideoItem item;
+  final String lastRemarks;
+  final String latestRemarks;
+  final bool hasUpdate;
+  final int updatedAt;
+
+  const FollowingEntry({
+    required this.normalizedTitle,
+    required this.item,
+    required this.lastRemarks,
+    required this.latestRemarks,
+    required this.hasUpdate,
+    required this.updatedAt,
+  });
+}
+
+/// 离线下载任务记录。
+class DownloadTaskRecord {
+  final String id;
+  final int vodId;
+  final String sourceId;
+  final String normalizedTitle;
+  final String title;
+  final String poster;
+  final String sourceName;
+  final String epName;
+  final String epUrl;
+  final String localPath;
+  final String status; // queued | downloading | completed | failed | canceled
+  final double progress;
+  final int totalSegments;
+  final int doneSegments;
+  final int bytesDownloaded;
+  final String? error;
+  final int createdAt;
+
+  const DownloadTaskRecord({
+    required this.id,
+    required this.vodId,
+    required this.sourceId,
+    required this.normalizedTitle,
+    required this.title,
+    required this.poster,
+    required this.sourceName,
+    required this.epName,
+    required this.epUrl,
+    required this.localPath,
+    required this.status,
+    required this.progress,
+    required this.totalSegments,
+    required this.doneSegments,
+    required this.bytesDownloaded,
+    this.error,
+    required this.createdAt,
+  });
+
+  bool get isCompleted => status == 'completed';
+  bool get isActive => status == 'queued' || status == 'downloading';
+
+  DownloadTaskRecord copyWith({
+    String? localPath,
+    String? status,
+    double? progress,
+    int? totalSegments,
+    int? doneSegments,
+    int? bytesDownloaded,
+    String? error,
+  }) => DownloadTaskRecord(
+    id: id,
+    vodId: vodId,
+    sourceId: sourceId,
+    normalizedTitle: normalizedTitle,
+    title: title,
+    poster: poster,
+    sourceName: sourceName,
+    epName: epName,
+    epUrl: epUrl,
+    localPath: localPath ?? this.localPath,
+    status: status ?? this.status,
+    progress: progress ?? this.progress,
+    totalSegments: totalSegments ?? this.totalSegments,
+    doneSegments: doneSegments ?? this.doneSegments,
+    bytesDownloaded: bytesDownloaded ?? this.bytesDownloaded,
+    error: error,
+    createdAt: createdAt,
+  );
+
+  Map<String, dynamic> toRow() => {
+    'id': id,
+    'vod_id': vodId,
+    'source_id': sourceId,
+    'normalized_title': normalizedTitle,
+    'title': title,
+    'poster': poster,
+    'source_name': sourceName,
+    'ep_name': epName,
+    'ep_url': epUrl,
+    'local_path': localPath,
+    'status': status,
+    'progress': progress,
+    'total_segments': totalSegments,
+    'done_segments': doneSegments,
+    'bytes_downloaded': bytesDownloaded,
+    'error': error,
+    'created_at': createdAt,
+  };
+
+  factory DownloadTaskRecord.fromRow(Map<String, Object?> r) =>
+      DownloadTaskRecord(
+        id: r['id'] as String,
+        vodId: (r['vod_id'] as num).toInt(),
+        sourceId: (r['source_id'] as String?) ?? '',
+        normalizedTitle: (r['normalized_title'] as String?) ?? '',
+        title: (r['title'] as String?) ?? '',
+        poster: (r['poster'] as String?) ?? '',
+        sourceName: (r['source_name'] as String?) ?? '',
+        epName: (r['ep_name'] as String?) ?? '',
+        epUrl: (r['ep_url'] as String?) ?? '',
+        localPath: (r['local_path'] as String?) ?? '',
+        status: (r['status'] as String?) ?? 'queued',
+        progress: ((r['progress'] as num?) ?? 0).toDouble(),
+        totalSegments: ((r['total_segments'] as num?) ?? 0).toInt(),
+        doneSegments: ((r['done_segments'] as num?) ?? 0).toInt(),
+        bytesDownloaded: ((r['bytes_downloaded'] as num?) ?? 0).toInt(),
+        error: r['error'] as String?,
+        createdAt: ((r['created_at'] as num?) ?? 0).toInt(),
+      );
+}
+
+/// 单个视频源的同步断点与健康状态。
+class SourceSyncState {
+  final String sourceId;
+  final int lastPage;
+  final int totalPages;
+  final int lastSyncAt;
+  final int avgLatencyMs;
+  final int failCount;
+
+  const SourceSyncState({
+    required this.sourceId,
+    this.lastPage = 0,
+    this.totalPages = 0,
+    this.lastSyncAt = 0,
+    this.avgLatencyMs = 0,
+    this.failCount = 0,
+  });
+
+  factory SourceSyncState.fromRow(Map<String, Object?> r) => SourceSyncState(
+    sourceId: r['source_id'] as String,
+    lastPage: ((r['last_page'] as num?) ?? 0).toInt(),
+    totalPages: ((r['total_pages'] as num?) ?? 0).toInt(),
+    lastSyncAt: ((r['last_sync_at'] as num?) ?? 0).toInt(),
+    avgLatencyMs: ((r['avg_latency_ms'] as num?) ?? 0).toInt(),
+    failCount: ((r['fail_count'] as num?) ?? 0).toInt(),
+  );
+}
+
+/// V8TV 统一本地 SQLite 数据库：
+/// - `videos`：各源统一文本元数据索引（不存大图与视频）
+/// - `source_sync_state`：采集断点、耗时与健康度
+/// - `favorites`：收藏（我的片单）
+/// - `following`：追剧列表与更新检测
+/// - `hidden_items`：隐藏剧列表（按 normalized_title 跨源过滤）
+/// - `downloads`：离线下载记录与本地文件路径
+class CatalogDb {
+  Database? _db;
+
+  bool get isOpen => _db != null && _db!.isOpen;
+
+  Future<void> init({String? customPath}) async {
+    if (isOpen) return;
+    final String dbPath;
+    if (customPath != null) {
+      dbPath = customPath;
+    } else {
+      final dir = await getApplicationSupportDirectory();
+      final v8Dir = Directory(p.join(dir.path, 'V8TV'));
+      if (!v8Dir.existsSync()) {
+        v8Dir.createSync(recursive: true);
+      }
+      dbPath = p.join(v8Dir.path, 'v8tv_catalog.db');
+    }
+
+    _db = await openDatabase(
+      dbPath,
+      version: 1,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE videos (
+            source_id TEXT NOT NULL,
+            vod_id INTEGER NOT NULL,
+            normalized_title TEXT NOT NULL,
+            title TEXT NOT NULL,
+            type_id INTEGER NOT NULL DEFAULT 0,
+            type_name TEXT NOT NULL DEFAULT '',
+            category_group TEXT NOT NULL DEFAULT 'other',
+            poster TEXT NOT NULL DEFAULT '',
+            slide_poster TEXT NOT NULL DEFAULT '',
+            remarks TEXT NOT NULL DEFAULT '',
+            year TEXT NOT NULL DEFAULT '',
+            area TEXT NOT NULL DEFAULT '',
+            rating TEXT NOT NULL DEFAULT '',
+            vod_time TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (source_id, vod_id)
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX idx_videos_norm_title ON videos(normalized_title)',
+        );
+        await db.execute(
+          'CREATE INDEX idx_videos_cat_time ON videos(category_group, updated_at DESC)',
+        );
+        await db.execute('CREATE INDEX idx_videos_title ON videos(title)');
+
+        await db.execute('''
+          CREATE TABLE source_sync_state (
+            source_id TEXT PRIMARY KEY,
+            last_page INTEGER NOT NULL DEFAULT 0,
+            total_pages INTEGER NOT NULL DEFAULT 0,
+            last_sync_at INTEGER NOT NULL DEFAULT 0,
+            avg_latency_ms INTEGER NOT NULL DEFAULT 0,
+            fail_count INTEGER NOT NULL DEFAULT 0
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE favorites (
+            normalized_title TEXT PRIMARY KEY,
+            item_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE following (
+            normalized_title TEXT PRIMARY KEY,
+            item_json TEXT NOT NULL,
+            last_remarks TEXT NOT NULL DEFAULT '',
+            latest_remarks TEXT NOT NULL DEFAULT '',
+            has_update INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE hidden_items (
+            normalized_title TEXT PRIMARY KEY,
+            item_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          )
+        ''');
+
+        await db.execute('''
+          CREATE TABLE downloads (
+            id TEXT PRIMARY KEY,
+            vod_id INTEGER NOT NULL,
+            source_id TEXT NOT NULL,
+            normalized_title TEXT NOT NULL,
+            title TEXT NOT NULL,
+            poster TEXT NOT NULL DEFAULT '',
+            source_name TEXT NOT NULL DEFAULT '',
+            ep_name TEXT NOT NULL DEFAULT '',
+            ep_url TEXT NOT NULL,
+            local_path TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'queued',
+            progress REAL NOT NULL DEFAULT 0,
+            total_segments INTEGER NOT NULL DEFAULT 0,
+            done_segments INTEGER NOT NULL DEFAULT 0,
+            bytes_downloaded INTEGER NOT NULL DEFAULT 0,
+            error TEXT,
+            created_at INTEGER NOT NULL
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX idx_downloads_vod ON downloads(vod_id, ep_name)',
+        );
+      },
+    );
+  }
+
+  Database get _requireDb {
+    final db = _db;
+    if (db == null) {
+      throw StateError('CatalogDb not initialized');
+    }
+    return db;
+  }
+
+  // ---------- 影片索引 ----------
+
+  Future<void> upsertVideos(List<VideoItem> items) async {
+    if (!isOpen || items.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final batch = _requireDb.batch();
+    for (final v in items) {
+      final norm = normalizeTitle(v.title);
+      if (norm.isEmpty) continue;
+      batch.insert('videos', {
+        'source_id': v.sourceId,
+        'vod_id': v.id,
+        'normalized_title': norm,
+        'title': v.title,
+        'type_id': v.typeId,
+        'type_name': v.typeName,
+        'category_group': v.categoryGroup,
+        'poster': v.poster,
+        'slide_poster': v.slidePoster,
+        'remarks': v.remarks,
+        'year': v.year,
+        'area': v.area,
+        'rating': v.rating,
+        'vod_time': v.vodTime,
+        'updated_at': now,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// 查询去重后的最新影片（自动过滤隐藏剧），支持按 `categoryGroup` 过滤与分页。
+  Future<List<VideoItem>> queryVideos({
+    String? categoryGroup,
+    String? typeNameKeyword,
+    int limit = 60,
+    int offset = 0,
+  }) async {
+    if (!isOpen) return const [];
+    final whereParts = <String>[
+      'normalized_title NOT IN (SELECT normalized_title FROM hidden_items)',
+    ];
+    final args = <Object?>[];
+
+    if (categoryGroup != null && categoryGroup.isNotEmpty) {
+      whereParts.add('category_group = ?');
+      args.add(categoryGroup);
+    }
+    if (typeNameKeyword != null && typeNameKeyword.isNotEmpty) {
+      whereParts.add('type_name LIKE ?');
+      args.add('%$typeNameKeyword%');
+    }
+
+    // 优先选带海报且最新更新的条目，按 normalized_title 去重
+    final rows = await _requireDb.rawQuery(
+      '''
+      SELECT * FROM videos
+      WHERE ${whereParts.join(' AND ')}
+      GROUP BY normalized_title
+      ORDER BY (CASE WHEN poster != '' THEN 1 ELSE 0 END) DESC,
+               vod_time DESC,
+               updated_at DESC
+      LIMIT ? OFFSET ?
+      ''',
+      [...args, limit, offset],
+    );
+    return rows.map(_rowToVideoItem).toList();
+  }
+
+  /// 本地毫秒级搜索（自动排除隐藏剧），按标题/类型/地区/年份模糊匹配。
+  Future<List<VideoItem>> searchLocal(String keyword, {int limit = 120}) async {
+    if (!isOpen) return const [];
+    final q = keyword.trim();
+    if (q.isEmpty) return const [];
+    final pattern = '%$q%';
+    final normPattern = '%${normalizeTitle(q)}%';
+    final rows = await _requireDb.rawQuery(
+      '''
+      SELECT * FROM videos
+      WHERE normalized_title NOT IN (SELECT normalized_title FROM hidden_items)
+        AND (title LIKE ? OR normalized_title LIKE ? OR type_name LIKE ? OR area LIKE ?)
+      GROUP BY normalized_title
+      ORDER BY (CASE WHEN title = ? THEN 0 WHEN title LIKE ? THEN 1 ELSE 2 END),
+               (CASE WHEN poster != '' THEN 1 ELSE 0 END) DESC,
+               vod_time DESC
+      LIMIT ?
+      ''',
+      [pattern, normPattern, pattern, pattern, q, '$q%', limit],
+    );
+    return rows.map(_rowToVideoItem).toList();
+  }
+
+  /// 获取某大类下本地已有的细分 `type_name` 列表（用于子分类芯片）。
+  Future<List<String>> distinctSubTypes(String categoryGroup) async {
+    if (!isOpen) return const [];
+    final rows = await _requireDb.rawQuery(
+      '''
+      SELECT type_name, COUNT(DISTINCT normalized_title) AS cnt
+      FROM videos
+      WHERE category_group = ? AND type_name != ''
+      GROUP BY type_name
+      ORDER BY cnt DESC
+      LIMIT 16
+      ''',
+      [categoryGroup],
+    );
+    return rows.map((r) => r['type_name'] as String).toList();
+  }
+
+  Future<int> countDistinctVideos() async {
+    if (!isOpen) return 0;
+    final rows = await _requireDb.rawQuery(
+      'SELECT COUNT(DISTINCT normalized_title) AS c FROM videos',
+    );
+    return ((rows.first['c'] as num?) ?? 0).toInt();
+  }
+
+  Future<void> clearCatalog() async {
+    if (!isOpen) return;
+    await _requireDb.delete('videos');
+    await _requireDb.delete('source_sync_state');
+  }
+
+  VideoItem _rowToVideoItem(Map<String, Object?> r) => VideoItem(
+    id: (r['vod_id'] as num).toInt(),
+    title: (r['title'] as String?) ?? '',
+    typeId: ((r['type_id'] as num?) ?? 0).toInt(),
+    typeName: (r['type_name'] as String?) ?? '',
+    poster: (r['poster'] as String?) ?? '',
+    slidePoster: (r['slide_poster'] as String?) ?? '',
+    remarks: (r['remarks'] as String?) ?? '',
+    year: (r['year'] as String?) ?? '',
+    area: (r['area'] as String?) ?? '',
+    rating: (r['rating'] as String?) ?? '',
+    sourceId: (r['source_id'] as String?) ?? '',
+    vodTime: (r['vod_time'] as String?) ?? '',
+  );
+
+  // ---------- 源同步状态 ----------
+
+  Future<Map<String, SourceSyncState>> getAllSyncStates() async {
+    if (!isOpen) return const {};
+    final rows = await _requireDb.query('source_sync_state');
+    return {
+      for (final r in rows)
+        r['source_id'] as String: SourceSyncState.fromRow(r),
+    };
+  }
+
+  Future<void> upsertSyncState(SourceSyncState state) async {
+    if (!isOpen) return;
+    await _requireDb.insert('source_sync_state', {
+      'source_id': state.sourceId,
+      'last_page': state.lastPage,
+      'total_pages': state.totalPages,
+      'last_sync_at': state.lastSyncAt,
+      'avg_latency_ms': state.avgLatencyMs,
+      'fail_count': state.failCount,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // ---------- 收藏 ----------
+
+  Future<List<VideoItem>> getFavorites() async {
+    if (!isOpen) return const [];
+    final rows = await _requireDb.query(
+      'favorites',
+      orderBy: 'created_at DESC',
+    );
+    return rows
+        .map(
+          (r) => VideoItem.fromJson(
+            jsonDecode(r['item_json'] as String) as Map<String, dynamic>,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> addFavorite(VideoItem item) async {
+    if (!isOpen) return;
+    final key = normalizeTitle(item.title);
+    await _requireDb.insert('favorites', {
+      'normalized_title': key,
+      'item_json': jsonEncode(item.toJson()),
+      'created_at': DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> removeFavorite(String normalizedTitle) async {
+    if (!isOpen) return;
+    await _requireDb.delete(
+      'favorites',
+      where: 'normalized_title = ?',
+      whereArgs: [normalizedTitle],
+    );
+  }
+
+  // ---------- 追剧（含更新检测） ----------
+
+  Future<List<FollowingEntry>> getFollowing() async {
+    if (!isOpen) return const [];
+    final rows = await _requireDb.query(
+      'following',
+      orderBy: 'has_update DESC, updated_at DESC',
+    );
+    return rows.map((r) {
+      final item = VideoItem.fromJson(
+        jsonDecode(r['item_json'] as String) as Map<String, dynamic>,
+      );
+      return FollowingEntry(
+        normalizedTitle: r['normalized_title'] as String,
+        item: item,
+        lastRemarks: (r['last_remarks'] as String?) ?? '',
+        latestRemarks: (r['latest_remarks'] as String?) ?? '',
+        hasUpdate: ((r['has_update'] as num?) ?? 0).toInt() == 1,
+        updatedAt: ((r['updated_at'] as num?) ?? 0).toInt(),
+      );
+    }).toList();
+  }
+
+  Future<void> addFollowing(VideoItem item) async {
+    if (!isOpen) return;
+    final key = normalizeTitle(item.title);
+    await _requireDb.insert('following', {
+      'normalized_title': key,
+      'item_json': jsonEncode(item.toJson()),
+      'last_remarks': item.remarks,
+      'latest_remarks': item.remarks,
+      'has_update': 0,
+      'updated_at': DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> removeFollowing(String normalizedTitle) async {
+    if (!isOpen) return;
+    await _requireDb.delete(
+      'following',
+      where: 'normalized_title = ?',
+      whereArgs: [normalizedTitle],
+    );
+  }
+
+  /// 用户查看追剧详情后清除「有更新」标记，同步已读 remarks。
+  Future<void> markFollowingRead(
+    String normalizedTitle, {
+    String? latestRemarks,
+  }) async {
+    if (!isOpen) return;
+    final rows = await _requireDb.query(
+      'following',
+      where: 'normalized_title = ?',
+      whereArgs: [normalizedTitle],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final r = rows.first;
+    final nextRemarks =
+        (latestRemarks != null && latestRemarks.isNotEmpty)
+        ? latestRemarks
+        : (r['latest_remarks'] as String? ?? '');
+    await _requireDb.update(
+      'following',
+      {
+        'last_remarks': nextRemarks,
+        'latest_remarks': nextRemarks,
+        'has_update': 0,
+      },
+      where: 'normalized_title = ?',
+      whereArgs: [normalizedTitle],
+    );
+  }
+
+  /// 用新拉取的影片批次比对追剧列表：若同名影片 remarks 发生变化则标记 `has_update = 1`。
+  /// 返回本次新发现更新的数量。
+  Future<int> detectFollowingUpdates(List<VideoItem> freshItems) async {
+    if (!isOpen || freshItems.isEmpty) return 0;
+    final followed = await getFollowing();
+    if (followed.isEmpty) return 0;
+
+    final byKey = {for (final f in followed) f.normalizedTitle: f};
+    var updatedCount = 0;
+
+    for (final v in freshItems) {
+      if (v.remarks.trim().isEmpty) continue;
+      final key = normalizeTitle(v.title);
+      final entry = byKey[key];
+      if (entry == null) continue;
+      if (v.remarks.trim() != entry.lastRemarks.trim() &&
+          v.remarks.trim() != entry.latestRemarks.trim()) {
+        await _requireDb.update(
+          'following',
+          {
+            'latest_remarks': v.remarks.trim(),
+            'has_update': 1,
+            'updated_at': DateTime.now().millisecondsSinceEpoch,
+          },
+          where: 'normalized_title = ?',
+          whereArgs: [key],
+        );
+        updatedCount++;
+      }
+    }
+    return updatedCount;
+  }
+
+  // ---------- 隐藏剧列表 ----------
+
+  Future<List<VideoItem>> getHiddenItems() async {
+    if (!isOpen) return const [];
+    final rows = await _requireDb.query(
+      'hidden_items',
+      orderBy: 'created_at DESC',
+    );
+    return rows
+        .map(
+          (r) => VideoItem.fromJson(
+            jsonDecode(r['item_json'] as String) as Map<String, dynamic>,
+          ),
+        )
+        .toList();
+  }
+
+  Future<Set<String>> getHiddenKeys() async {
+    if (!isOpen) return const {};
+    final rows = await _requireDb.query(
+      'hidden_items',
+      columns: ['normalized_title'],
+    );
+    return rows.map((r) => r['normalized_title'] as String).toSet();
+  }
+
+  Future<void> hideItem(VideoItem item) async {
+    if (!isOpen) return;
+    final key = normalizeTitle(item.title);
+    await _requireDb.insert('hidden_items', {
+      'normalized_title': key,
+      'item_json': jsonEncode(item.toJson()),
+      'created_at': DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> unhideItem(String normalizedTitle) async {
+    if (!isOpen) return;
+    await _requireDb.delete(
+      'hidden_items',
+      where: 'normalized_title = ?',
+      whereArgs: [normalizedTitle],
+    );
+  }
+
+  // ---------- 离线下载记录 ----------
+
+  Future<List<DownloadTaskRecord>> getDownloads() async {
+    if (!isOpen) return const [];
+    final rows = await _requireDb.query(
+      'downloads',
+      orderBy: 'created_at DESC',
+    );
+    return rows.map(DownloadTaskRecord.fromRow).toList();
+  }
+
+  Future<void> upsertDownload(DownloadTaskRecord record) async {
+    if (!isOpen) return;
+    await _requireDb.insert(
+      'downloads',
+      record.toRow(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteDownload(String id) async {
+    if (!isOpen) return;
+    await _requireDb.delete('downloads', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> close() async {
+    await _db?.close();
+    _db = null;
+  }
+}

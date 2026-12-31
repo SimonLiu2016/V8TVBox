@@ -1,24 +1,43 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/maccms_client.dart';
 import '../models/models.dart';
+import '../services/catalog_crawler.dart';
+import '../services/catalog_db.dart';
 import '../services/config_service.dart';
+import '../services/download_service.dart';
 import '../services/source_aggregator.dart';
 
-/// 全局应用状态：源配置、聚合结果、加载/错误。
+/// 全局应用状态：源配置、本地 SQLite 索引、后台异步采集、收藏/追剧/隐藏、离线下载与流式检索。
 class AppState extends ChangeNotifier {
   late ConfigService config;
   late SourceAggregator aggregator;
-  final MaccmsClient client = MaccmsClient();
+  final MaccmsClient client = MaccmsClient(
+    timeout: const Duration(seconds: 6),
+  );
+  final CatalogDb catalogDb = CatalogDb();
+  late CatalogCrawler crawler;
+  late DownloadService downloads;
 
   List<Source> _sources = [];
   List<Source> get sources => _sources;
   List<Source> get enabledSources => _sources.where((s) => s.enabled).toList();
 
-  // 首页状态
+  // 首页状态（按大类预分片，彻底突破 30 条上限）
   List<VideoItem> _homeItems = [];
   List<VideoItem> get homeItems => _homeItems;
+  List<VideoItem> _homeMovies = [];
+  List<VideoItem> get homeMovies => _homeMovies;
+  List<VideoItem> _homeDramas = [];
+  List<VideoItem> get homeDramas => _homeDramas;
+  List<VideoItem> _homeVariety = [];
+  List<VideoItem> get homeVariety => _homeVariety;
+  List<VideoItem> _homeAnime = [];
+  List<VideoItem> get homeAnime => _homeAnime;
+
   bool _homeLoading = false;
   bool get homeLoading => _homeLoading;
   String? _homeError;
@@ -29,9 +48,6 @@ class AppState extends ChangeNotifier {
   int get homeFailed => _homeFailed;
 
   // 分类状态
-  int? _currentCategoryId;
-  int? get currentCategoryId => _currentCategoryId;
-
   List<Category> _categories = [];
   List<Category> get categories => _categories;
   List<Category> get topCategories =>
@@ -44,36 +60,112 @@ class AppState extends ChangeNotifier {
   List<VideoItem> get searchResults => _searchResults;
   bool _searchLoading = false;
   bool get searchLoading => _searchLoading;
+  bool _searchStreaming = false;
+  bool get searchStreaming => _searchStreaming;
   String? _searchError;
   String? get searchError => _searchError;
+  String _searchProgressText = '';
+  String get searchProgressText => _searchProgressText;
   List<String> _searchHistory = [];
   List<String> get searchHistory => _searchHistory;
+  StreamSubscription<AggregatedItems>? _searchSub;
+
+  // 个人观影库：收藏、追剧（含更新检测）、隐藏剧
+  List<VideoItem> _favorites = [];
+  List<VideoItem> get favorites => _favorites;
+  Set<String> _favoriteKeys = {};
+
+  List<FollowingEntry> _following = [];
+  List<FollowingEntry> get following => _following;
+  Map<String, FollowingEntry> _followingMap = {};
+  int get followingUpdateCount =>
+      _following.where((e) => e.hasUpdate).length;
+
+  List<VideoItem> _hiddenItems = [];
+  List<VideoItem> get hiddenItems => _hiddenItems;
+  Set<String> _hiddenKeys = {};
+  Set<String> get hiddenKeys => _hiddenKeys;
 
   // 详情缓存（内存）
   final Map<String, VideoDetail> _detailCache = {};
+
+  // 首页刷新节流
+  Timer? _dbRefreshDebounce;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     config = ConfigService(prefs);
     _sources = config.loadSources();
     _searchHistory = config.loadSearchHistory();
-    aggregator = SourceAggregator(client: client);
+    aggregator = SourceAggregator(client: client, concurrency: 8);
+
+    await catalogDb.init();
+    downloads = DownloadService(db: catalogDb);
+    await downloads.init();
+    downloads.addListener(notifyListeners);
+
+    crawler = CatalogCrawler(
+      db: catalogDb,
+      client: client,
+      getSources: () => _sources,
+      onDataUpdated: _onCrawlerUpdated,
+    );
+    crawler.addListener(notifyListeners);
+    await crawler.refreshCount();
+
+    await _reloadUserLists();
+    // 立即加载本地已缓存首页（秒开），若为空再走流式首屏
+    await loadHome();
+    // 启动 2 秒后空闲后台异步采集
+    crawler.scheduleIdleStart();
     notifyListeners();
+  }
+
+  void _onCrawlerUpdated() {
+    _dbRefreshDebounce?.cancel();
+    _dbRefreshDebounce = Timer(const Duration(milliseconds: 800), () async {
+      await _loadHomeFromDb();
+      await _reloadFollowing();
+      notifyListeners();
+    });
   }
 
   // ---------- 首页 ----------
 
-  Future<void> loadHome() async {
-    _homeLoading = true;
+  Future<void> loadHome({bool forceRemote = false}) async {
     _homeError = null;
+    // 1. 先读本地 SQLite 索引，秒开首屏
+    if (!forceRemote && catalogDb.isOpen) {
+      await _loadHomeFromDb();
+      if (_homeItems.isNotEmpty) {
+        _homeLoading = false;
+        notifyListeners();
+        return;
+      }
+    }
+
+    // 2. 首次启动本地索引为空时：流式并发拉取，首个健康源返回即渲染
+    _homeLoading = true;
     notifyListeners();
+
     try {
-      final agg = await aggregator.aggregateList(sources: _sources, page: 1);
-      _homeItems = agg.items;
-      _homeSucceeded = agg.succeededSources;
-      _homeFailed = agg.failedSources;
-      if (agg.items.isEmpty) {
-        _homeError = '暂无内容';
+      await for (final agg in aggregator.streamList(
+        sources: _sources,
+        page: 1,
+        hiddenKeys: _hiddenKeys,
+      )) {
+        if (agg.items.isNotEmpty) {
+          await catalogDb.upsertVideos(agg.items);
+          await catalogDb.detectFollowingUpdates(agg.items);
+          await _loadHomeFromDb();
+          _homeSucceeded = agg.succeededSources;
+          _homeFailed = agg.failedSources;
+          _homeLoading = false;
+          notifyListeners();
+        }
+      }
+      if (_homeItems.isEmpty) {
+        _homeError = '暂无内容，请检查网络或视频源配置';
       }
     } catch (e) {
       _homeError = e.toString();
@@ -83,13 +175,28 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> _loadHomeFromDb() async {
+    if (!catalogDb.isOpen) return;
+    final results = await Future.wait([
+      catalogDb.queryVideos(limit: 40),
+      catalogDb.queryVideos(categoryGroup: 'movie', limit: 30),
+      catalogDb.queryVideos(categoryGroup: 'drama', limit: 30),
+      catalogDb.queryVideos(categoryGroup: 'variety', limit: 30),
+      catalogDb.queryVideos(categoryGroup: 'anime', limit: 30),
+    ]);
+    _homeItems = results[0];
+    _homeMovies = results[1];
+    _homeDramas = results[2];
+    _homeVariety = results[3];
+    _homeAnime = results[4];
+  }
+
   // ---------- 分类 ----------
 
   Future<void> loadCategories() async {
-    // 用第一个可用源获取分类
     final enabled = enabledSources;
     if (enabled.isEmpty) return;
-    for (final src in enabled.take(2)) {
+    for (final src in enabled.take(3)) {
       try {
         final cats = await client.getCategories(src);
         if (cats.isNotEmpty) {
@@ -101,39 +208,130 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// 查询某大类下的本地索引列表（自动过滤隐藏剧），支持子分类名与分页。
+  Future<List<VideoItem>> queryLocalCategory({
+    required String categoryGroup,
+    String? subTypeKeyword,
+    int limit = 60,
+    int offset = 0,
+  }) async {
+    return catalogDb.queryVideos(
+      categoryGroup: categoryGroup,
+      typeNameKeyword: subTypeKeyword,
+      limit: limit,
+      offset: offset,
+    );
+  }
+
+  Future<List<String>> localSubTypes(String categoryGroup) {
+    return catalogDb.distinctSubTypes(categoryGroup);
+  }
+
+  /// 远程分页拉取并同步入本地索引（兜底或用户手动刷新时使用）。
   Future<AggregatedItems> fetchCategory(int categoryId, {int page = 1}) async {
-    _currentCategoryId = categoryId;
-    return aggregator.aggregateList(
+    final agg = await aggregator.aggregateList(
       sources: _sources,
       page: page,
       categoryId: categoryId,
     );
+    if (agg.items.isNotEmpty) {
+      await catalogDb.upsertVideos(agg.items);
+    }
+    final filtered = agg.items
+        .where((v) => !_hiddenKeys.contains(normalizeTitle(v.title)))
+        .toList();
+    return AggregatedItems(
+      items: filtered,
+      succeededSources: agg.succeededSources,
+      failedSources: agg.failedSources,
+    );
   }
 
-  // ---------- 搜索 ----------
+  // ---------- 搜索（本地索引 / 远程流式） ----------
 
-  Future<void> search(String keyword) async {
-    if (keyword.trim().isEmpty) return;
-    _searchLoading = true;
+  Future<void> search(
+    String keyword, {
+    bool useLocalIndex = true,
+  }) async {
+    final kw = keyword.trim();
+    if (kw.isEmpty) return;
+    await _searchSub?.cancel();
+    _searchSub = null;
+
     _searchError = null;
-    _searchResults = [];
-    notifyListeners();
-    _addToHistory(keyword);
-    try {
-      final agg = await aggregator.aggregateSearch(
-        sources: _sources,
-        keyword: keyword.trim(),
-      );
-      _searchResults = agg.items;
-      if (agg.items.isEmpty) {
-        _searchError = '未找到相关内容';
-      }
-    } catch (e) {
-      _searchError = e.toString();
-    } finally {
-      _searchLoading = false;
+    _searchProgressText = '';
+    _addToHistory(kw);
+
+    if (useLocalIndex && catalogDb.isOpen) {
+      _searchLoading = true;
+      _searchStreaming = false;
       notifyListeners();
+      try {
+        final sw = Stopwatch()..start();
+        final local = await catalogDb.searchLocal(kw, limit: 160);
+        sw.stop();
+        _searchResults = local;
+        _searchProgressText =
+            '本地索引命中 ${local.length} 条（耗时 ${sw.elapsedMilliseconds}ms）';
+        if (local.isEmpty) {
+          _searchError = '本地索引未找到「$kw」，可取消勾选「使用本地索引」或点击下方远程搜索';
+        }
+      } catch (e) {
+        _searchError = e.toString();
+      } finally {
+        _searchLoading = false;
+        notifyListeners();
+      }
+      return;
     }
+
+    // 远程流式并发搜索：最快源先出，不死等慢源
+    _searchLoading = true;
+    _searchStreaming = true;
+    _searchResults = [];
+    _searchProgressText = '正在流式检索 ${enabledSources.length} 个远程源…';
+    notifyListeners();
+
+    final completer = Completer<void>();
+    _searchSub = aggregator
+        .streamSearch(
+          sources: _sources,
+          keyword: kw,
+          hiddenKeys: _hiddenKeys,
+        )
+        .listen(
+          (agg) {
+            _searchResults = agg.items;
+            _searchLoading = false;
+            final done = agg.succeededSources + agg.failedSources;
+            _searchProgressText =
+                '远程流式检索中（$done/${enabledSources.length} 源 · 已找到 ${agg.items.length} 条）';
+            if (agg.items.isNotEmpty) {
+              unawaited(catalogDb.upsertVideos(agg.items));
+            }
+            notifyListeners();
+          },
+          onError: (Object e) {
+            _searchError = e.toString();
+            _searchLoading = false;
+            _searchStreaming = false;
+            notifyListeners();
+            if (!completer.isCompleted) completer.complete();
+          },
+          onDone: () {
+            _searchLoading = false;
+            _searchStreaming = false;
+            if (_searchResults.isEmpty) {
+              _searchError = '未找到与「$kw」相关的内容';
+              _searchProgressText = '';
+            } else {
+              _searchProgressText = '远程检索完成 · 共找到 ${_searchResults.length} 条';
+            }
+            notifyListeners();
+            if (!completer.isCompleted) completer.complete();
+          },
+        );
+    await completer.future;
   }
 
   Future<void> _addToHistory(String kw) async {
@@ -147,8 +345,97 @@ class AppState extends ChangeNotifier {
   }
 
   void clearSearch() {
+    _searchSub?.cancel();
+    _searchSub = null;
     _searchResults = [];
     _searchError = null;
+    _searchProgressText = '';
+    _searchLoading = false;
+    _searchStreaming = false;
+    notifyListeners();
+  }
+
+  // ---------- 收藏 / 追剧 / 隐藏剧 ----------
+
+  Future<void> _reloadUserLists() async {
+    _favorites = await catalogDb.getFavorites();
+    _favoriteKeys = _favorites.map((v) => normalizeTitle(v.title)).toSet();
+    await _reloadFollowing();
+    _hiddenItems = await catalogDb.getHiddenItems();
+    _hiddenKeys = _hiddenItems.map((v) => normalizeTitle(v.title)).toSet();
+  }
+
+  Future<void> _reloadFollowing() async {
+    _following = await catalogDb.getFollowing();
+    _followingMap = {for (final f in _following) f.normalizedTitle: f};
+  }
+
+  bool isFavorite(VideoItem item) =>
+      _favoriteKeys.contains(normalizeTitle(item.title));
+
+  bool isFavoriteTitle(String title) =>
+      _favoriteKeys.contains(normalizeTitle(title));
+
+  Future<void> toggleFavorite(VideoItem item) async {
+    final key = normalizeTitle(item.title);
+    if (_favoriteKeys.contains(key)) {
+      await catalogDb.removeFavorite(key);
+    } else {
+      await catalogDb.addFavorite(item);
+    }
+    await _reloadUserLists();
+    notifyListeners();
+  }
+
+  bool isFollowing(VideoItem item) =>
+      _followingMap.containsKey(normalizeTitle(item.title));
+
+  bool isFollowingTitle(String title) =>
+      _followingMap.containsKey(normalizeTitle(title));
+
+  bool hasUpdate(VideoItem item) =>
+      _followingMap[normalizeTitle(item.title)]?.hasUpdate ?? false;
+
+  Future<void> toggleFollow(VideoItem item) async {
+    final key = normalizeTitle(item.title);
+    if (_followingMap.containsKey(key)) {
+      await catalogDb.removeFollowing(key);
+    } else {
+      await catalogDb.addFollowing(item);
+    }
+    await _reloadFollowing();
+    notifyListeners();
+  }
+
+  Future<void> markFollowingRead(String title, {String? latestRemarks}) async {
+    final key = normalizeTitle(title);
+    if (!_followingMap.containsKey(key)) return;
+    await catalogDb.markFollowingRead(key, latestRemarks: latestRemarks);
+    await _reloadFollowing();
+    notifyListeners();
+  }
+
+  bool isHidden(VideoItem item) =>
+      _hiddenKeys.contains(normalizeTitle(item.title));
+
+  Future<void> hideItem(VideoItem item) async {
+    await catalogDb.hideItem(item);
+    await _reloadUserLists();
+    // 立即从内存当前列表移除
+    final key = normalizeTitle(item.title);
+    _homeItems.removeWhere((v) => normalizeTitle(v.title) == key);
+    _homeMovies.removeWhere((v) => normalizeTitle(v.title) == key);
+    _homeDramas.removeWhere((v) => normalizeTitle(v.title) == key);
+    _homeVariety.removeWhere((v) => normalizeTitle(v.title) == key);
+    _homeAnime.removeWhere((v) => normalizeTitle(v.title) == key);
+    _searchResults.removeWhere((v) => normalizeTitle(v.title) == key);
+    notifyListeners();
+  }
+
+  Future<void> unhideItem(String title) async {
+    await catalogDb.unhideItem(normalizeTitle(title));
+    await _reloadUserLists();
+    await _loadHomeFromDb();
     notifyListeners();
   }
 
@@ -211,5 +498,14 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       return (false, e.toString());
     }
+  }
+
+  @override
+  void dispose() {
+    _dbRefreshDebounce?.cancel();
+    _searchSub?.cancel();
+    crawler.dispose();
+    downloads.dispose();
+    super.dispose();
   }
 }

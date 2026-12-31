@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -53,6 +53,9 @@ class PlayerPage extends StatefulWidget {
   /// 独立窗口复用切片版本号：每次变化时原地切换播放内容，无需重建窗口或播放器。
   final int loadRevision;
 
+  /// 已下载剧集本地路径映射（ep.url -> 本地绝对路径），命中时跳过网络直接本地播放。
+  final Map<String, String> localPaths;
+
   const PlayerPage({
     super.key,
     required this.detail,
@@ -63,6 +66,7 @@ class PlayerPage extends StatefulWidget {
     this.initialSourceIndex = 0,
     this.standaloneWindow = false,
     this.loadRevision = 0,
+    this.localPaths = const {},
   });
 
   @override
@@ -91,6 +95,7 @@ class PlayerPageState extends State<PlayerPage> {
   bool _resumePromptShown = false;
   bool _isFullscreen = false;
   bool _alwaysOnTop = false;
+  bool _playingLocal = false;
   bool _shuttingDown = false;
   int _playGeneration = 0;
 
@@ -268,6 +273,24 @@ class PlayerPageState extends State<PlayerPage> {
         '${widget.detail.title} · ${_currentEp.name}',
       );
     }
+
+    // 本地优先播放：若该集已下载且本地文件存在，直接跳过网络解析
+    final localPath = widget.localPaths[_currentEp.url];
+    if (localPath != null &&
+        localPath.isNotEmpty &&
+        File(localPath).existsSync()) {
+      if (mounted) setState(() => _playingLocal = true);
+      await _pc.play(localPath, resume: resume, position: position);
+      if (!mounted || _shuttingDown || gen != _playGeneration) return;
+      setState(() {
+        _loading = false;
+        _playing = true;
+      });
+      _scheduleAutoHide();
+      return;
+    }
+
+    if (mounted) setState(() => _playingLocal = false);
     final resolved = await _resolver.resolve(_currentEp);
     if (!mounted || _shuttingDown || gen != _playGeneration) return;
     if (!resolved.ok) {
@@ -505,12 +528,15 @@ class PlayerPageState extends State<PlayerPage> {
               ),
               child: Row(
                 children: [
-                  IconButton(
-                    tooltip: widget.standaloneWindow ? '关闭播放窗口' : '返回',
-                    icon: const Icon(Icons.arrow_back, color: Colors.white),
-                    onPressed: _onBack,
-                  ),
-                  const SizedBox(width: 4),
+                  // 独立原生窗口已有系统红黄绿关闭按钮，不显示多余返回箭头
+                  if (!widget.standaloneWindow) ...[
+                    IconButton(
+                      tooltip: '返回',
+                      icon: const Icon(Icons.arrow_back, color: Colors.white),
+                      onPressed: _onBack,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   Expanded(
                     child: Text(
                       widget.detail.title,
@@ -522,6 +548,41 @@ class PlayerPageState extends State<PlayerPage> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  if (_playingLocal) ...[
+                    Container(
+                      margin: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1DB954).withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: const Color(0xFF1DB954).withValues(alpha: 0.6),
+                        ),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.offline_pin_rounded,
+                            size: 13,
+                            color: Color(0xFF4ADE80),
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            '本地已下载',
+                            style: TextStyle(
+                              color: Color(0xFF4ADE80),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,

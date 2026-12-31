@@ -172,6 +172,7 @@ class _PlayerWindowAppState extends State<PlayerWindowApp> {
           episode: payload.currentEpisode,
           allSources: payload.allSources,
           initialSourceIndex: payload.sourceIndex,
+          localPaths: payload.localPaths,
         ),
       ),
     );

@@ -7,35 +7,41 @@ import '../../theme/app_theme.dart';
 import '../detail/detail_page.dart';
 import '../widgets/cards.dart';
 
-/// 分类浏览页：内联子分类筛选条 + 竖向海报网格 + 无限滚动（无重复 AppBar）。
+/// 分类浏览页：优先从本地 SQLite 索引海量分页展示（自动过滤隐藏剧），并支持子分类筛选与远程补拉。
 class CategoryPage extends StatefulWidget {
   final int parentId;
+  final String categoryGroup;
   final String title;
 
-  const CategoryPage({super.key, required this.parentId, required this.title});
+  const CategoryPage({
+    super.key,
+    required this.parentId,
+    required this.categoryGroup,
+    required this.title,
+  });
 
   @override
   State<CategoryPage> createState() => _CategoryPageState();
 }
 
 class _CategoryPageState extends State<CategoryPage> {
+  static const int _pageSize = 60;
+
   final _scroll = ScrollController();
   List<VideoItem> _items = [];
-  int _page = 1;
+  List<String> _subTypes = [];
+  String? _selectedSubType;
+  int _offset = 0;
+  int _remotePage = 1;
   bool _loading = false;
   bool _hasMore = true;
   String? _error;
-  int? _subCategoryId;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final state = context.read<AppState>();
-      if (state.categories.isEmpty) state.loadCategories();
-      _load();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadInitial());
   }
 
   @override
@@ -45,40 +51,80 @@ class _CategoryPageState extends State<CategoryPage> {
   }
 
   void _onScroll() {
-    if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 300) {
+    if (!_scroll.hasClients) return;
+    if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 360) {
       _loadMore();
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _loadInitial() async {
     setState(() {
       _loading = true;
       _error = null;
       _items = [];
-      _page = 1;
+      _offset = 0;
+      _remotePage = 1;
       _hasMore = true;
     });
-    await _fetch();
+    final state = context.read<AppState>();
+    final subs = await state.localSubTypes(widget.categoryGroup);
+    if (!mounted) return;
+    setState(() => _subTypes = subs);
+    await _fetchNextPage();
   }
 
   Future<void> _loadMore() async {
     if (_loading || !_hasMore) return;
     setState(() => _loading = true);
-    await _fetch();
+    await _fetchNextPage();
   }
 
-  Future<void> _fetch() async {
+  Future<void> _fetchNextPage() async {
     final state = context.read<AppState>();
-    final categoryId = _subCategoryId ?? widget.parentId;
-    final result = await state.fetchCategory(categoryId, page: _page);
+    // 1. 先查本地 SQLite 索引（毫秒级，已自动排除隐藏剧）
+    final localBatch = await state.queryLocalCategory(
+      categoryGroup: widget.categoryGroup,
+      subTypeKeyword: _selectedSubType,
+      limit: _pageSize,
+      offset: _offset,
+    );
     if (!mounted) return;
+
+    if (localBatch.isNotEmpty) {
+      setState(() {
+        _items = [..._items, ...localBatch];
+        _offset += localBatch.length;
+        _hasMore = localBatch.length >= _pageSize;
+        _loading = false;
+      });
+      return;
+    }
+
+    // 2. 若本地该分类暂无更多数据，回退远程拉取并回写本地索引
+    final remote = await state.fetchCategory(
+      widget.parentId,
+      page: _remotePage,
+    );
+    if (!mounted) return;
+    final filtered = remote.items.where((v) {
+      if (_selectedSubType != null && !v.typeName.contains(_selectedSubType!)) {
+        return false;
+      }
+      return v.categoryGroup == widget.categoryGroup ||
+          widget.categoryGroup == 'other';
+    }).toList();
+
     setState(() {
-      _items = [..._items, ...result.items];
-      _page++;
-      _hasMore = result.items.length >= 20;
+      final existingIds = _items.map((e) => '${e.sourceId}:${e.id}').toSet();
+      final added = filtered
+          .where((v) => !existingIds.contains('${v.sourceId}:${v.id}'))
+          .toList();
+      _items = [..._items, ...added];
+      _remotePage++;
+      _hasMore = remote.succeededSources > 0 && added.isNotEmpty;
       _loading = false;
-      if (result.items.isEmpty && _items.isEmpty) {
-        _error = result.allFailed ? '所有源均不可用' : '暂无内容';
+      if (_items.isEmpty) {
+        _error = remote.allFailed ? '所有源均不可用' : '暂无内容（后台正在持续采集索引）';
       }
     });
   }
@@ -86,8 +132,8 @@ class _CategoryPageState extends State<CategoryPage> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final children = state.childrenOf(widget.parentId);
-    final subs = children.where((c) => c.id != widget.parentId).toList();
+    // 过滤内存里可能刚被隐藏的条目
+    final visibleItems = _items.where((v) => !state.isHidden(v)).toList();
 
     return ColoredBox(
       color: TVBoxColors.background,
@@ -96,7 +142,7 @@ class _CategoryPageState extends State<CategoryPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 内联标题与子分类筛选条
+            // 内联标题、数量与子分类筛选条
             Padding(
               padding: const EdgeInsets.fromLTRB(36, 12, 36, 8),
               child: Row(
@@ -108,21 +154,29 @@ class _CategoryPageState extends State<CategoryPage> {
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  const SizedBox(width: 24),
-                  if (subs.isNotEmpty)
+                  const SizedBox(width: 12),
+                  Text(
+                    '已展示 ${visibleItems.length} 部',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: TVBoxColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 20),
+                  if (_subTypes.isNotEmpty)
                     Expanded(
                       child: SizedBox(
                         height: 36,
                         child: ListView.separated(
                           scrollDirection: Axis.horizontal,
-                          itemCount: subs.length + 1,
+                          itemCount: _subTypes.length + 1,
                           separatorBuilder: (_, __) => const SizedBox(width: 8),
                           itemBuilder: (_, i) {
                             final active =
-                                (i == 0 && _subCategoryId == null) ||
-                                (i > 0 && _subCategoryId == subs[i - 1].id);
+                                (i == 0 && _selectedSubType == null) ||
+                                (i > 0 && _selectedSubType == _subTypes[i - 1]);
                             return ChoiceChip(
-                              label: Text(i == 0 ? '全部' : subs[i - 1].name),
+                              label: Text(i == 0 ? '全部' : _subTypes[i - 1]),
                               selected: active,
                               selectedColor: TVBoxColors.accent,
                               labelStyle: TextStyle(
@@ -133,34 +187,45 @@ class _CategoryPageState extends State<CategoryPage> {
                               ),
                               onSelected: (_) {
                                 setState(() {
-                                  _subCategoryId = i == 0
+                                  _selectedSubType = i == 0
                                       ? null
-                                      : subs[i - 1].id;
+                                      : _subTypes[i - 1];
                                 });
-                                _load();
+                                _loadInitial();
                               },
                             );
                           },
                         ),
                       ),
+                    )
+                  else
+                    const Spacer(),
+                  IconButton(
+                    tooltip: '刷新分类列表',
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      size: 20,
+                      color: TVBoxColors.textSecondary,
                     ),
+                    onPressed: _loadInitial,
+                  ),
                 ],
               ),
             ),
-            Expanded(child: _body()),
+            Expanded(child: _body(state, visibleItems)),
           ],
         ),
       ),
     );
   }
 
-  Widget _body() {
-    if (_loading && _items.isEmpty) {
+  Widget _body(AppState state, List<VideoItem> visibleItems) {
+    if (_loading && visibleItems.isEmpty) {
       return const Center(
         child: CircularProgressIndicator(color: TVBoxColors.accent),
       );
     }
-    if (_error != null && _items.isEmpty) {
+    if (_error != null && visibleItems.isEmpty) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -170,7 +235,7 @@ class _CategoryPageState extends State<CategoryPage> {
               style: const TextStyle(color: TVBoxColors.textSecondary),
             ),
             const SizedBox(height: 12),
-            FilledButton(onPressed: _load, child: const Text('重试')),
+            FilledButton(onPressed: _loadInitial, child: const Text('重试')),
           ],
         ),
       );
@@ -184,16 +249,18 @@ class _CategoryPageState extends State<CategoryPage> {
         crossAxisSpacing: 16,
         childAspectRatio: 0.66,
       ),
-      itemCount: _items.length + (_hasMore ? 4 : 0),
+      itemCount: visibleItems.length + (_hasMore && _loading ? 4 : 0),
       itemBuilder: (_, i) {
-        if (i >= _items.length) {
+        if (i >= visibleItems.length) {
           return const Center(
             child: CircularProgressIndicator(color: TVBoxColors.accent),
           );
         }
-        final v = _items[i];
+        final v = visibleItems[i];
         return PosterCard(
           item: v,
+          hasUpdate: state.hasUpdate(v),
+          onHide: () => state.hideItem(v),
           onTap: () => Navigator.of(
             context,
           ).push(MaterialPageRoute(builder: (_) => DetailPage(item: v))),

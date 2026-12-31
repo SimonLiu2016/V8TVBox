@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tvbox/data/maccms_client.dart';
 import 'package:tvbox/models/models.dart';
 import 'package:tvbox/services/config_service.dart';
+import 'package:tvbox/services/download_service.dart';
 import 'package:tvbox/services/player_window_service.dart';
 import 'package:tvbox/services/source_aggregator.dart';
 import 'package:tvbox/state/playback_store.dart';
@@ -291,6 +292,9 @@ void main() {
         allSources: sources,
         sourceIndex: 0,
         episodeIndex: 1,
+        localPaths: {
+          'https://play.example/2.m3u8': '/tmp/v8tv/downloads/index.m3u8',
+        },
       );
       final decoded = PlayerLaunchPayload.decode(payload.encode());
       expect(decoded.detail.id, 99);
@@ -299,6 +303,79 @@ void main() {
       expect(decoded.episodeIndex, 1);
       expect(decoded.currentEpisode.name, '4K');
       expect(decoded.currentEpisode.url, 'https://play.example/2.m3u8');
+      expect(
+        decoded.localPaths['https://play.example/2.m3u8'],
+        '/tmp/v8tv/downloads/index.m3u8',
+      );
+    });
+
+    test('classifyCategoryGroup 准确归一化电影/剧集/综艺/动漫', () {
+      expect(classifyCategoryGroup('动作片'), 'movie');
+      expect(classifyCategoryGroup('欧美剧'), 'drama');
+      expect(classifyCategoryGroup('大陆综艺'), 'variety');
+      expect(classifyCategoryGroup('日韩动漫'), 'anime');
+    });
+
+    test('streamSearch 支持隐藏剧过滤与增量返回', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeAdapter({
+        's1.example': _listJson([
+          {'vod_id': 1, 'vod_name': '三体'},
+          {'vod_id': 2, 'vod_name': '流浪地球'},
+        ]),
+      }, {});
+      final agg = SourceAggregator(client: MaccmsClient(dio: dio));
+      AggregatedItems? last;
+      await for (final snap in agg.streamSearch(
+        sources: const [
+          Source(id: 's1', name: 'S1', api: 'https://s1.example/api'),
+        ],
+        keyword: '三',
+        hiddenKeys: {normalizeTitle('三体')},
+      )) {
+        last = snap;
+      }
+      expect(last, isNotNull);
+      expect(last!.items.map((e) => e.title), ['流浪地球']);
+    });
+
+    test('HLS m3u8 重写为本地分片与密钥路径', () {
+      const sample = '''
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-KEY:METHOD=AES-128,URI="key/secret.key"
+#EXTINF:5.0,
+seg1.ts
+#EXTINF:5.0,
+/abs/seg2.ts
+#EXT-X-ENDLIST
+''';
+      final parsed = parseAndRewriteM3u8(
+        sample,
+        'https://cdn.example/live/index.m3u8',
+      );
+      expect(parsed.keyUrl, 'https://cdn.example/live/key/secret.key');
+      expect(parsed.segmentUrls, [
+        'https://cdn.example/live/seg1.ts',
+        'https://cdn.example/abs/seg2.ts',
+      ]);
+      expect(parsed.m3u8Text, contains('URI="enc.key"'));
+      expect(parsed.m3u8Text, contains('seg_00000.ts'));
+      expect(parsed.m3u8Text, contains('seg_00001.ts'));
+    });
+
+    test('Master Playlist 自动挑选最高码率子流', () {
+      const master = '''
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=800000
+low/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=3200000
+high/index.m3u8
+''';
+      expect(
+        extractBestVariantUrl(master, 'https://cdn.example/v/master.m3u8'),
+        'https://cdn.example/v/high/index.m3u8',
+      );
     });
   });
 }
