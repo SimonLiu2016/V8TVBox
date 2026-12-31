@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-31",
+  "updatedAt": "2026-12-31 14:00",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     { "id": "ffzy", "name": "非凡资源", "api": "https://api.ffzyapi.com/api.php/provide/vod", "priority": 1, "enabled": true },
@@ -43,6 +43,8 @@
     { "id": "yuenan", "name": "越南资源", "api": "https://api.vnzyz.com/api.php/provide/vod", "priority": 38, "enabled": true },
     { "id": "xinjipin", "name": "新极品", "api": "https://jipinvip1.com/api.php/provide/vod", "priority": 39, "enabled": true },
     { "id": "fanqie", "name": "番茄资源", "api": "https://fqzy.me/api.php/provide/vod", "priority": 40, "enabled": true },
-    { "id": "p2100", "name": "飘零资源", "api": "https://p2100.net/api.php/provide/vod", "priority": 41, "enabled": false, "remark": "疑似 WAF 拦截，默认禁用" }
+    { "id": "p2100", "name": "飘零资源", "api": "https://p2100.net/api.php/provide/vod", "priority": 41, "enabled": false, "remark": "疑似 WAF 拦截，默认禁用" },
+    { "id": "yyzy1080", "name": "优质库1080", "api": "https://api.yyzy-tv.vip/inc/api_mac10.php", "priority": 42, "enabled": true },
+    { "id": "jianan", "name": "建安", "api": "http://154.219.117.232:9981/jacloudapi.php/provide/vod", "priority": 43, "enabled": true }
   ]
 }
