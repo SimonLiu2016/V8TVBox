@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-31 16:07",
+  "updatedAt": "2026-12-31 17:08",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -443,6 +443,139 @@
       "name": "360TV备用",
       "api": "https://360zy.tv/api.php/provide/vod",
       "priority": 63,
+      "enabled": true
+    },
+    {
+      "id": "155资源",
+      "name": "155资源",
+      "api": "https://155api.com/api.php/provide/vod",
+      "priority": 64,
+      "enabled": true
+    },
+    {
+      "id": "星空资源",
+      "name": "星空资源",
+      "api": "https://xingba222.com/api.php/provide/vod",
+      "priority": 65,
+      "enabled": true
+    },
+    {
+      "id": "星云资源",
+      "name": "星云资源",
+      "api": "https://bf.xoxowin86cisyap.com/api.php/provide/vod",
+      "priority": 66,
+      "enabled": true
+    },
+    {
+      "id": "大地资源",
+      "name": "大地资源",
+      "api": "https://dadiapi.com/api.php/provide/vod",
+      "priority": 67,
+      "enabled": true
+    },
+    {
+      "id": "鲨鱼资源",
+      "name": "鲨鱼资源",
+      "api": "https://shayuzy.com/api.php/provide/vod",
+      "priority": 68,
+      "enabled": true
+    },
+    {
+      "id": "飞虎资源",
+      "name": "飞虎资源",
+      "api": "http://fhapi9.com/api.php/provide/vod",
+      "priority": 69,
+      "enabled": true
+    },
+    {
+      "id": "SL资源",
+      "name": "SL资源",
+      "api": "https://slapibf.com/api.php/provide/vod",
+      "priority": 70,
+      "enabled": true
+    },
+    {
+      "id": "西瓜资源",
+      "name": "西瓜资源",
+      "api": "https://xiguazy.tv/api.php/provide/vod",
+      "priority": 71,
+      "enabled": true
+    },
+    {
+      "id": "小谷资源",
+      "name": "小谷资源",
+      "api": "https://caiji.xgzyapi.com/api.php/provide/vod",
+      "priority": 72,
+      "enabled": true
+    },
+    {
+      "id": "九九资源",
+      "name": "九九资源",
+      "api": "https://caiji.jjzyapi.com/api.php/provide/vod",
+      "priority": 73,
+      "enabled": true
+    },
+    {
+      "id": "萝卜资源",
+      "name": "萝卜资源",
+      "api": "https://lbapi9.com/api.php/provide/vod",
+      "priority": 74,
+      "enabled": true
+    },
+    {
+      "id": "甜美资源",
+      "name": "甜美资源",
+      "api": "http://www.tianmei.pw/api.php/provide/vod",
+      "priority": 75,
+      "enabled": true
+    },
+    {
+      "id": "亿华资源",
+      "name": "亿华资源",
+      "api": "https://yhzy.cc/api.php/provide/vod",
+      "priority": 76,
+      "enabled": true
+    },
+    {
+      "id": "播天资源",
+      "name": "播天资源",
+      "api": "http://bt4.cc/api.php/provide/vod",
+      "priority": 77,
+      "enabled": true
+    },
+    {
+      "id": "火蓝资源",
+      "name": "火蓝资源",
+      "api": "https://www.hlzyapi.vip/api.php/provide/vod",
+      "priority": 78,
+      "enabled": true
+    },
+    {
+      "id": "豆豆资源",
+      "name": "豆豆资源",
+      "api": "https://doudouzy.com/api.php/provide/vod",
+      "priority": 79,
+      "enabled": true
+    },
+    {
+      "id": "千机云",
+      "name": "千机云",
+      "api": "http://cmsyun2.qijiyun.vip/api.php/provide/vod",
+      "priority": 80,
+      "enabled": true
+    },
+    {
+      "id": "19资源",
+      "name": "19资源",
+      "api": "https://19q.cc/api.php/provide/vod",
+      "priority": 81,
+      "enabled": true
+    },
+    {
+      "id": "木子资源",
+      "name": "木子资源",
+      "api": "https://mujiziyuan00.com/api.php/provide/vod",
+      "priority": 82,
       "enabled": true
     }
   ]
