@@ -26,7 +26,7 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${PROJECT_ROOT}"
 
 APP_NAME="V8TV"
-BUNDLE_ID="com.v8tv.app"
+BUNDLE_ID="com.v8en.tv"
 INSTALL_DIR="/Applications"
 TARGET_APP="${INSTALL_DIR}/${APP_NAME}.app"
 DIST_DIR="${PROJECT_ROOT}/build/dist"
@@ -524,10 +524,31 @@ deploy_local() {
     || die deploy "安装后的应用签名校验失败"
   ok "签名校验通过（ad-hoc）"
 
-  # 清理隔离属性
+  # 清理隔离属性并刷新 macOS 图标缓存（确保桌面与程序坞立即更新为最新图标）
   xattr -dr com.apple.quarantine "${TARGET_APP}" 2>/dev/null || true
+  touch "${TARGET_APP}" 2>/dev/null || true
+  local lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [[ -x "${lsregister}" ]]; then
+    "${lsregister}" -f "${TARGET_APP}" >/dev/null 2>&1 || true
+  fi
 
-  # 启动
+  # 幂等迁移旧沙盒容器数据（com.v8tv.app -> com.v8en.tv），保留旧目录不删作为备份
+  local old_container="${HOME}/Library/Containers/com.v8tv.app/Data/Library"
+  local new_container="${HOME}/Library/Containers/${BUNDLE_ID}/Data/Library"
+  if [[ -d "${old_container}/Application Support/com.v8tv.app/V8TV" && ! -f "${new_container}/Application Support/${BUNDLE_ID}/V8TV/v8tv_catalog.db" ]]; then
+    info "检测到旧版 com.v8tv.app 本地数据，正在无损迁移至 ${BUNDLE_ID}..."
+    mkdir -p "${new_container}/Application Support/${BUNDLE_ID}" "${new_container}/Preferences"
+    ditto "${old_container}/Application Support/com.v8tv.app/V8TV" "${new_container}/Application Support/${BUNDLE_ID}/V8TV" \
+      && ok "已迁移本地索引、海报缓存与离线下载数据"
+    if [[ -f "${old_container}/Preferences/com.v8tv.app.plist" && ! -f "${new_container}/Preferences/${BUNDLE_ID}.plist" ]]; then
+      cp -p "${old_container}/Preferences/com.v8tv.app.plist" "${new_container}/Preferences/${BUNDLE_ID}.plist" \
+        && ok "已迁移源配置、搜索历史与播放进度"
+    fi
+  fi
+
+  # 刷新 Dock 图标缓存并启动
+  killall Dock 2>/dev/null || true
+  sleep 1
   open "${TARGET_APP}" || warn "已安装但未能自动启动（可手动打开 ${TARGET_APP}）"
   ok "已部署并启动: ${TARGET_APP}（版本 $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${TARGET_APP}/Contents/Info.plist" 2>/dev/null || echo '?')）"
 }

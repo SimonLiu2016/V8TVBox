@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 
 /// 主窗口原生交互服务（无标题栏窗口拖拽、双击缩放）。
 class WindowService {
-  static const MethodChannel _channel = MethodChannel('com.v8tv.app/window');
+  static const MethodChannel _channel = MethodChannel('com.v8en.tv/window');
 
   static Future<void> startDrag() async {
     if (!Platform.isMacOS) return;

@@ -1,7 +1,7 @@
 ## 1. 「V8 视听」品牌升级与新桌面图标
 
 - [x] 1.1 生成全新「V8 视听」暗黑影院风图标主图，并按 Apple macOS HIG 规范裁切导出全套 7 尺寸圆角透明边距 RGBA PNG 替换 `macos/Runner/Assets.xcassets/AppIcon.appiconset/`
-- [x] 1.2 更新 `macos/Runner/Info.plist`（添加 `CFBundleDisplayName = V8 视听`）、`macos/Runner/Configs/AppInfo.xcconfig`（版权更新为 `Simon`）、`macos/Runner/Base.lproj/MainMenu.xib`、`macos/Runner/PlayerWindowManager.swift`、`lib/main.dart`、`lib/ui/main_shell.dart` 与 `scripts/release.sh` 中的品牌显示名称为「V8 视听」
+- [x] 1.2 更新 `macos/Runner/Info.plist`（添加 `CFBundleDisplayName = V8 视听`）、`macos/Runner/Configs/AppInfo.xcconfig`（Bundle ID 改为 `com.v8en.tv`、版权更新为 `Simon`）、`macos/Runner/Base.lproj/MainMenu.xib`、`macos/Runner/PlayerWindowManager.swift`、`lib/main.dart`、`lib/ui/main_shell.dart` 与 `scripts/release.sh`（含 `com.v8tv.app` → `com.v8en.tv` 本地数据幂等迁移与 LaunchServices/Dock 图标缓存刷新）
 
 ## 2. 帮助信息、动态版本号与作者/版权声明
 

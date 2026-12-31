@@ -138,10 +138,10 @@ class PlayerLaunchPayload {
 /// - 非 macOS 或测试环境通道不可用时，优雅降级为路由打开 `PlayerPage`。
 class PlayerWindowService {
   static const MethodChannel _mainChannel = MethodChannel(
-    'com.v8tv.app/player_window',
+    'com.v8en.tv/player_window',
   );
   static const MethodChannel controlChannel = MethodChannel(
-    'com.v8tv.app/player_window_control',
+    'com.v8en.tv/player_window_control',
   );
 
   /// 打开或复用独立原生播放窗口。

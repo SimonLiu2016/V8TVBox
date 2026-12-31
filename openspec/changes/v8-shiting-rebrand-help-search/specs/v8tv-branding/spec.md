@@ -2,7 +2,7 @@
 
 ### Requirement: 全局品牌名称统一为 V8TV
 
-应用的所有用户可见位置（顶部导航字标、主窗口与独立播放窗口标题、macOS 系统菜单栏、`CFBundleDisplayName` 及发布产物卷标）SHALL 使用「V8 视听」品牌标识；同时保留 `com.v8tv.app` Bundle ID 以确保本地数据库、收藏、追剧与下载记录无损继承。
+应用的所有用户可见位置（顶部导航字标、主窗口与独立播放窗口标题、macOS 系统菜单栏、`CFBundleDisplayName` 及发布产物卷标）SHALL 使用「V8 视听」品牌标识；Bundle ID SHALL 升级为 `com.v8en.tv`，并在本地部署时自动将既有 `com.v8tv.app` 沙盒内的本地数据库、海报缓存、离线下载与偏好配置无损迁移至新容器，同时刷新 macOS LaunchServices/Dock 图标缓存。
 
 #### Scenario: 启动后查看界面与系统菜单栏
 - **WHEN** 用户启动 macOS 应用
