@@ -11,6 +11,7 @@ import '../services/config_service.dart';
 import '../services/download_service.dart';
 import '../services/poster_cache_service.dart';
 import '../services/source_aggregator.dart';
+import '../services/source_sync_service.dart';
 
 /// 全局应用状态：源配置、本地 SQLite 索引、后台异步采集、收藏/追剧/隐藏、离线下载与流式检索。
 class AppState extends ChangeNotifier {
@@ -21,12 +22,20 @@ class AppState extends ChangeNotifier {
   );
   final CatalogDb catalogDb = CatalogDb();
   final PosterCacheService posterCache = PosterCacheService.instance;
+  final SourceSyncService sourceSync = SourceSyncService();
   late CatalogCrawler crawler;
   late DownloadService downloads;
 
   List<Source> _sources = [];
   List<Source> get sources => _sources;
   List<Source> get enabledSources => _sources.where((s) => s.enabled).toList();
+
+  String _subscriptionUrl = SourceSyncService.defaultSubscriptionUrl;
+  String get subscriptionUrl => _subscriptionUrl;
+  String _localSourcesPath = '';
+  String get localSourcesPath => _localSourcesPath;
+  bool _syncingSources = false;
+  bool get syncingSources => _syncingSources;
 
   // 首页状态（按大类预分片，彻底突破 30 条上限）
   List<VideoItem> _homeItems = [];
@@ -97,9 +106,12 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     config = ConfigService(prefs);
-    _sources = config.loadSources();
+    _subscriptionUrl = config.loadSubscriptionUrl();
     _searchHistory = config.loadSearchHistory();
     aggregator = SourceAggregator(client: client, concurrency: 8);
+
+    // 三层源加载：内置 sources.json 资产 → 本机外置 V8TV/sources.json → 智能合并
+    await _initSources();
 
     await catalogDb.init();
     await posterCache.init();
@@ -122,7 +134,39 @@ class AppState extends ChangeNotifier {
     await loadHome();
     // 启动 2 秒后空闲后台异步采集
     crawler.scheduleIdleStart();
+    // 启动 3 秒后静默拉取远程订阅源（非阻塞，失败不影响本地使用）
+    if (_subscriptionUrl.isNotEmpty) {
+      Future<void>.delayed(const Duration(seconds: 3), () {
+        unawaited(syncRemoteSubscription(silent: true));
+      });
+    }
     notifyListeners();
+  }
+
+  Future<void> _initSources() async {
+    final bundled = await sourceSync.loadBundledSources();
+    try {
+      _localSourcesPath = await sourceSync.getLocalFilePath();
+    } catch (_) {}
+
+    final fromFile = await sourceSync.readLocalFile();
+    if (fromFile != null && fromFile.isNotEmpty) {
+      // 合并内置新源（保留本机文件里的用户开关和自建源）
+      final merged = mergeSources(current: fromFile, incoming: bundled);
+      _sources = merged.sources;
+      if (merged.changed) {
+        await saveSources(_sources);
+      } else {
+        await config.saveSources(_sources);
+      }
+      return;
+    }
+
+    // 首次启动还没有本机 sources.json：从旧偏好 + 内置 sources.json 智能合并并落盘
+    final legacy = config.hasSavedSources() ? config.loadSources() : <Source>[];
+    final merged = mergeSources(current: legacy, incoming: bundled);
+    _sources = merged.sources;
+    await saveSources(_sources);
   }
 
   void _onCrawlerUpdated() {
@@ -486,12 +530,68 @@ class AppState extends ChangeNotifier {
     return detail;
   }
 
-  // ---------- 源管理 ----------
+  // ---------- 源管理与外置热更新 ----------
 
   Future<void> saveSources(List<Source> sources) async {
     _sources = sources;
     await config.saveSources(sources);
+    try {
+      await sourceSync.writeLocalFile(sources);
+    } catch (_) {
+      // 测试环境无 path_provider 时静默忽略
+    }
     notifyListeners();
+  }
+
+  Future<void> updateSubscriptionUrl(String url) async {
+    _subscriptionUrl = url.trim();
+    await config.saveSubscriptionUrl(_subscriptionUrl);
+    notifyListeners();
+  }
+
+  /// 重新加载本机外置 `V8TV/sources.json`（助理 Bot 直写后点此即可免编译生效）。
+  Future<(bool, String)> reloadLocalSourcesFile() async {
+    final fromFile = await sourceSync.readLocalFile();
+    if (fromFile == null || fromFile.isEmpty) {
+      return (false, '读取本机 sources.json 失败或文件为空，已保留当前配置');
+    }
+    _sources = fromFile;
+    await config.saveSources(_sources);
+    notifyListeners();
+    return (true, '已重新加载本机配置（共 ${_sources.length} 个源，启用 ${enabledSources.length} 个）');
+  }
+
+  /// 从远程订阅 URL 拉取最新源并执行智能合并（保留用户禁用开关与私有源）。
+  Future<(bool, String)> syncRemoteSubscription({bool silent = false}) async {
+    if (_subscriptionUrl.isEmpty) {
+      return (false, '未配置远程订阅 URL');
+    }
+    if (_syncingSources) return (false, '正在同步中…');
+    _syncingSources = true;
+    if (!silent) notifyListeners();
+    try {
+      final incoming = await sourceSync.fetchRemoteSources(_subscriptionUrl);
+      if (incoming.isEmpty) {
+        return (false, '远程订阅清单为空');
+      }
+      final merged = mergeSources(current: _sources, incoming: incoming);
+      if (merged.changed) {
+        await saveSources(merged.sources);
+        if (!crawler.running && !crawler.paused) {
+          unawaited(crawler.startSync());
+        }
+        return (
+          true,
+          '同步成功：新增 ${merged.addedCount} 个源，更新 ${merged.updatedCount} 个源（共 ${_sources.length} 个）',
+        );
+      }
+      return (true, '已是最新（共 ${_sources.length} 个源，无新增或变更）');
+    } catch (e) {
+      return (false, '同步失败：$e');
+    } finally {
+      _syncingSources = false;
+      notifyListeners();
+    }
   }
 
   Future<void> toggleSource(String id) async {

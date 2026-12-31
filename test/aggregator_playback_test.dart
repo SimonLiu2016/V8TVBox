@@ -12,6 +12,7 @@ import 'package:tvbox/services/download_service.dart';
 import 'package:tvbox/services/player_window_service.dart';
 import 'package:tvbox/services/poster_cache_service.dart';
 import 'package:tvbox/services/source_aggregator.dart';
+import 'package:tvbox/services/source_sync_service.dart';
 import 'package:tvbox/state/playback_store.dart';
 
 /// 路由式假 HTTP 适配器：按 URL 返回 JSON 或抛异常。
@@ -484,6 +485,68 @@ high/index.m3u8
         ).matches(sportsItem),
         isTrue,
       );
+    });
+
+    test('parseSourcesJson 兼容对象/数组格式并可解析仓库根 sources.json', () {
+      final repoRaw = File('sources.json').readAsStringSync();
+      final repoSources = parseSourcesJson(repoRaw);
+      expect(repoSources.length, greaterThanOrEqualTo(40));
+      expect(repoSources.any((s) => s.id == 'sony'), isTrue);
+
+      final fromArray = parseSourcesJson(
+        '[{"name":"测试源","api":"https://t.example/api"}]',
+      );
+      expect(fromArray.length, 1);
+      expect(fromArray.single.name, '测试源');
+      expect(fromArray.single.id, isNotEmpty);
+    });
+
+    test('mergeSources 智能合并保留用户禁用状态与自建私有源，并追加新源', () {
+      const current = [
+        Source(
+          id: 'ffzy',
+          name: '非凡旧名',
+          api: 'https://api.ffzyapi.com/api.php/provide/vod',
+          priority: 1,
+          enabled: false, // 用户手动禁用
+        ),
+        Source(
+          id: 'my_private',
+          name: '我的私有源',
+          api: 'https://private.example/vod',
+          priority: 2,
+          enabled: true,
+        ),
+      ];
+      const incoming = [
+        Source(
+          id: 'ffzy',
+          name: '非凡资源',
+          api: 'https://api.ffzyapi.com/api.php/provide/vod',
+          priority: 1,
+          enabled: true,
+        ),
+        Source(
+          id: 'sony',
+          name: '索尼资源',
+          api: 'https://suoniapi.com/api.php/provide/vod',
+          priority: 2,
+          enabled: true,
+        ),
+      ];
+
+      final res = mergeSources(current: current, incoming: incoming);
+      expect(res.addedCount, 1);
+      expect(res.updatedCount, 1);
+      expect(res.sources.length, 3);
+      // 源 ffzy 名字更新，但保留用户禁用状态
+      final ffzy = res.sources.firstWhere((s) => s.id == 'ffzy');
+      expect(ffzy.name, '非凡资源');
+      expect(ffzy.enabled, isFalse);
+      // 私有源完整保留
+      expect(res.sources.any((s) => s.id == 'my_private'), isTrue);
+      // 新源 sony 自动追加
+      expect(res.sources.any((s) => s.id == 'sony'), isTrue);
     });
   });
 }
