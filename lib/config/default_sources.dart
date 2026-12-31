@@ -2,8 +2,8 @@ import '../models/models.dart';
 
 /// 内置默认视频源清单。
 ///
-/// 来源：仓库 `视频源清单.md`（2026-12-31 验证）。
-/// ✅ 可用 41 个；⚠️ 存疑 1 个（p2100，默认禁用）；❌ 已失效源不收录。
+/// 来源：仓库 `视频源清单.md`（2026-12-31 每小时扫描验证）。
+/// ✅ 可用 43 个；⚠️ 存疑 1 个（p2100，默认禁用）；❌ 已失效源不收录。
 class DefaultSources {
   static const List<Source> all = [
     Source(
@@ -258,6 +258,19 @@ class DefaultSources {
       name: '百度资源',
       api: 'https://api.apibdzy.com/api.php/provide/vod',
       priority: 41,
+    ),
+    // 2026-12-31 第二次扫描新增（可用，来源：视频源清单.md）
+    Source(
+      id: 'yyzy1080',
+      name: '优质库1080',
+      api: 'https://api.yyzy-tv.vip/inc/api_mac10.php',
+      priority: 42,
+    ),
+    Source(
+      id: 'jianan',
+      name: '建安',
+      api: 'http://154.219.117.232:9981/jacloudapi.php/provide/vod',
+      priority: 43,
     ),
   ];
 }
