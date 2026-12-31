@@ -11,7 +11,7 @@
 
 ## 3. UI 全面接入儿童保护与 AI 打标签控制
 
-- [x] 3.1 更新 `lib/ui/settings/settings_page.dart`：新增「儿童保护」卡片（默认开启、关闭二次确认/可选 PIN 码保护）与「AI 给视频打标签」卡片（Ollama/DeepSeek/OpenAI 预设、Base URL/API Key/Model、测试连接、一键批量打标进度与暂停/重置、空闲自动打标开关）
+- [x] 3.1 更新 `lib/ui/settings/settings_page.dart`：新增「儿童保护」卡片（默认开启、关闭二次确认/可选 PIN 码保护）、通用「AI 能力配置」卡片（多 AI 源增删改与单选启用、`/v1` 自动补全、智能直连/代理回退、`/v1/models` 动态拉取下拉选择模型与测试连接）以及独立「视频标签管理」卡片（批量打标签、暂停/重置、空闲自动打标）
 - [x] 3.2 更新 `lib/ui/category/search_page.dart`、`lib/ui/category/category_page.dart` 与 `lib/ui/detail/detail_page.dart`：儿童保护开启时隐藏「伦理/成人」题材标签并实时刷新过滤结果；详情页展示 AI 生成的语义标签
 
 ## 4. 单元测试与本地 Release 构建替换

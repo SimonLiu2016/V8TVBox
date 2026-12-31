@@ -605,5 +605,67 @@ high/index.m3u8
       await cfg.saveChildProtection(false);
       expect(cfg.loadChildProtection(), isFalse);
     });
+
+    test('AI 端点自动补全 /v1 与智能直连判断', () {
+      expect(
+        normalizeAiApiBase('http://119.29.249.154:3356'),
+        'http://119.29.249.154:3356/v1',
+      );
+      expect(
+        normalizeAiModelsEndpoint('http://119.29.249.154:3356/'),
+        'http://119.29.249.154:3356/v1/models',
+      );
+      expect(
+        normalizeAiChatEndpoint('https://api.deepseek.com/v1/'),
+        'https://api.deepseek.com/v1/chat/completions',
+      );
+      expect(
+        normalizeAiApiBase(
+          'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+        ),
+        'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      );
+      expect(shouldPreferDirect('http://119.29.249.154:3356'), isTrue);
+      expect(shouldPreferDirect('http://127.0.0.1:11434/v1'), isTrue);
+      expect(shouldPreferDirect('https://api.deepseek.com/v1'), isTrue);
+      expect(shouldPreferDirect('https://api.openai.com/v1'), isFalse);
+    });
+
+    test('ConfigService 多 AI 源持久化与旧版单源无损迁移', () async {
+      SharedPreferences.setMockInitialValues({
+        'v8tv.aiTaggingConfig.v1': jsonEncode({
+          'enabled': true,
+          'autoTagOnIdle': true,
+          'baseUrl': 'http://119.29.249.154:3356',
+          'apiKey': 'test-key',
+          'model': 'deepseek-flash',
+        }),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final cfg = ConfigService(prefs);
+      final migrated = cfg.loadAiCapabilityConfig();
+      expect(migrated.providers.length, 1);
+      expect(migrated.activeProvider?.baseUrl, 'http://119.29.249.154:3356');
+      expect(migrated.activeProvider?.model, 'deepseek-flash');
+      expect(migrated.autoTagOnIdle, isTrue);
+
+      final updated = migrated.copyWith(
+        providers: [
+          ...migrated.providers,
+          const AiProvider(
+            id: 'ai_2',
+            name: 'OpenAI',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4o-mini',
+          ),
+        ],
+        activeProviderId: 'ai_2',
+      );
+      await cfg.saveAiCapabilityConfig(updated);
+      final reloaded = cfg.loadAiCapabilityConfig();
+      expect(reloaded.providers.length, 2);
+      expect(reloaded.activeProvider?.id, 'ai_2');
+      expect(reloaded.activeProvider?.name, 'OpenAI');
+    });
   });
 }

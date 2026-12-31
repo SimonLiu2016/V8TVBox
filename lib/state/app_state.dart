@@ -33,13 +33,13 @@ class AppState extends ChangeNotifier {
   List<Source> get sources => _sources;
   List<Source> get enabledSources => _sources.where((s) => s.enabled).toList();
 
-  // 儿童保护（默认开启）与 AI 打标配置
+  // 儿童保护（默认开启）与通用 AI 能力配置
   bool _childProtectionEnabled = true;
   bool get childProtectionEnabled => _childProtectionEnabled;
   String _childPin = '';
   String get childPin => _childPin;
-  AiTaggingConfig _aiTaggingConfig = const AiTaggingConfig();
-  AiTaggingConfig get aiTaggingConfig => _aiTaggingConfig;
+  AiCapabilityConfig _aiConfig = const AiCapabilityConfig();
+  AiCapabilityConfig get aiConfig => _aiConfig;
 
   String _subscriptionUrl = SourceSyncService.defaultSubscriptionUrl;
   String get subscriptionUrl => _subscriptionUrl;
@@ -120,7 +120,7 @@ class AppState extends ChangeNotifier {
     _subscriptionUrl = config.loadSubscriptionUrl();
     _childProtectionEnabled = config.loadChildProtection();
     _childPin = config.loadChildPin();
-    _aiTaggingConfig = config.loadAiTaggingConfig();
+    _aiConfig = config.loadAiCapabilityConfig();
     _searchHistory = config.loadSearchHistory();
     aggregator = SourceAggregator(client: client, concurrency: 8);
 
@@ -145,7 +145,7 @@ class AppState extends ChangeNotifier {
 
     aiTagging = AiTaggingService(
       db: catalogDb,
-      getConfig: () => _aiTaggingConfig,
+      getConfig: () => _aiConfig,
       onBatchApplied: () {
         unawaited(_loadHomeFromDb().then((_) => notifyListeners()));
       },
@@ -199,7 +199,7 @@ class AppState extends ChangeNotifier {
       await _loadHomeFromDb();
       await _reloadFollowing();
       await aiTagging.refreshStats();
-      if (_aiTaggingConfig.enabled && _aiTaggingConfig.autoTagOnIdle) {
+      if (_aiConfig.activeProvider != null && _aiConfig.autoTagOnIdle) {
         unawaited(aiTagging.startBatchTagging(onlyIfAutoEnabled: true));
       }
       notifyListeners();
@@ -614,10 +614,53 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> saveAiTaggingConfig(AiTaggingConfig cfg) async {
-    _aiTaggingConfig = cfg;
-    await config.saveAiTaggingConfig(cfg);
+  Future<void> saveAiCapabilityConfig(AiCapabilityConfig cfg) async {
+    _aiConfig = cfg;
+    await config.saveAiCapabilityConfig(cfg);
     notifyListeners();
+  }
+
+  Future<void> upsertAiProvider(AiProvider provider, {bool activate = false}) async {
+    final list = List<AiProvider>.from(_aiConfig.providers);
+    final idx = list.indexWhere((p) => p.id == provider.id);
+    if (idx >= 0) {
+      list[idx] = provider;
+    } else {
+      list.add(provider);
+    }
+    final nextActive = activate || _aiConfig.activeProviderId == null
+        ? provider.id
+        : _aiConfig.activeProviderId;
+    await saveAiCapabilityConfig(
+      _aiConfig.copyWith(providers: list, activeProviderId: nextActive),
+    );
+  }
+
+  Future<void> removeAiProvider(String id) async {
+    final list = _aiConfig.providers.where((p) => p.id != id).toList();
+    final removedActive = _aiConfig.activeProviderId == id;
+    await saveAiCapabilityConfig(
+      _aiConfig.copyWith(
+        providers: list,
+        activeProviderId: removedActive
+            ? (list.isNotEmpty ? list.first.id : null)
+            : _aiConfig.activeProviderId,
+        clearActive: removedActive && list.isEmpty,
+      ),
+    );
+  }
+
+  Future<void> setActiveAiProvider(String? id) async {
+    await saveAiCapabilityConfig(
+      _aiConfig.copyWith(
+        activeProviderId: id,
+        clearActive: id == null,
+      ),
+    );
+  }
+
+  Future<void> setAiAutoTagOnIdle(bool enabled) async {
+    await saveAiCapabilityConfig(_aiConfig.copyWith(autoTagOnIdle: enabled));
   }
 
   // ---------- 源管理与外置热更新 ----------

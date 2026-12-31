@@ -15,7 +15,8 @@ class ConfigService {
   static const _subscriptionUrlKey = 'v8tv.subscriptionUrl.v1';
   static const _childProtectionKey = 'v8tv.childProtection.v1';
   static const _childPinKey = 'v8tv.childPin.v1';
-  static const _aiTaggingKey = 'v8tv.aiTaggingConfig.v1';
+  static const _legacyAiTaggingKey = 'v8tv.aiTaggingConfig.v1';
+  static const _aiCapabilityKey = 'v8tv.aiCapabilityConfig.v1';
 
   final SharedPreferences _prefs;
 
@@ -83,19 +84,49 @@ class ConfigService {
     await _prefs.setString(_childPinKey, pin.trim());
   }
 
-  /// AI 给视频打标签配置。
-  AiTaggingConfig loadAiTaggingConfig() {
-    final raw = _prefs.getString(_aiTaggingKey);
-    if (raw == null || raw.isEmpty) return const AiTaggingConfig();
-    try {
-      return AiTaggingConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    } catch (_) {
-      return const AiTaggingConfig();
+  /// 通用 AI 能力配置（多源列表 + 单选启用），自动无损迁移旧版单源配置。
+  AiCapabilityConfig loadAiCapabilityConfig() {
+    final raw = _prefs.getString(_aiCapabilityKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        return AiCapabilityConfig.fromJson(
+          jsonDecode(raw) as Map<String, dynamic>,
+        );
+      } catch (_) {}
     }
+
+    // 兼容迁移旧版单源配置（保留用户已填写的 URL / Key / Model）
+    final legacyRaw = _prefs.getString(_legacyAiTaggingKey);
+    if (legacyRaw != null && legacyRaw.isNotEmpty) {
+      try {
+        final m = jsonDecode(legacyRaw) as Map<String, dynamic>;
+        final url = (m['baseUrl'] as String? ?? '').trim();
+        final model = (m['model'] as String? ?? '').trim();
+        final key = (m['apiKey'] as String? ?? '').trim();
+        final autoIdle = m['autoTagOnIdle'] as bool? ?? false;
+        if (url.isNotEmpty) {
+          final host = Uri.tryParse(url)?.host ?? '自定义 AI';
+          final migrated = AiProvider(
+            id: 'migrated_1',
+            name: host.isNotEmpty ? host : '自定义 AI',
+            baseUrl: url,
+            apiKey: key,
+            model: model,
+            cachedModels: model.isNotEmpty ? [model] : const [],
+          );
+          return AiCapabilityConfig(
+            providers: [migrated],
+            activeProviderId: migrated.id,
+            autoTagOnIdle: autoIdle,
+          );
+        }
+      } catch (_) {}
+    }
+    return const AiCapabilityConfig();
   }
 
-  Future<void> saveAiTaggingConfig(AiTaggingConfig cfg) async {
-    await _prefs.setString(_aiTaggingKey, jsonEncode(cfg.toJson()));
+  Future<void> saveAiCapabilityConfig(AiCapabilityConfig cfg) async {
+    await _prefs.setString(_aiCapabilityKey, jsonEncode(cfg.toJson()));
   }
 
   /// 搜索历史（最近在前，最多 20 条）。

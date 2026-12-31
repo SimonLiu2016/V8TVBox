@@ -8,7 +8,7 @@ import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/about_help_dialog.dart';
 
-/// 设置页：儿童保护 + AI 打标签 + 本地索引与后台异步采集控制 + 外置源与远程订阅 + 视频源管理。
+/// 设置页：儿童保护 + AI 能力配置 + 视频标签管理 + 本地索引与后台异步采集控制 + 外置源与远程订阅 + 视频源管理。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -18,20 +18,14 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   final _subUrlCtrl = TextEditingController();
-  final _aiBaseUrlCtrl = TextEditingController();
-  final _aiApiKeyCtrl = TextEditingController();
-  final _aiModelCtrl = TextEditingController();
   bool _subUrlInitialized = false;
-  bool _aiInitialized = false;
 
   @override
   void dispose() {
     _subUrlCtrl.dispose();
-    _aiBaseUrlCtrl.dispose();
-    _aiApiKeyCtrl.dispose();
-    _aiModelCtrl.dispose();
     super.dispose();
   }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -39,13 +33,6 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!_subUrlInitialized) {
       _subUrlCtrl.text = state.subscriptionUrl;
       _subUrlInitialized = true;
-    }
-    if (!_aiInitialized) {
-      final cfg = state.aiTaggingConfig;
-      _aiBaseUrlCtrl.text = cfg.baseUrl;
-      _aiApiKeyCtrl.text = cfg.apiKey;
-      _aiModelCtrl.text = cfg.model;
-      _aiInitialized = true;
     }
 
     return ColoredBox(
@@ -58,8 +45,11 @@ class _SettingsPageState extends State<SettingsPage> {
             // 儿童保护卡片（默认开启）
             _buildChildProtectionCard(context, state),
             const SizedBox(height: 16),
-            // AI 给视频打标签卡片
-            _buildAiTaggingCard(context, state),
+            // 一、AI 能力配置（全软件通用，多源管理单选启用）
+            _buildAiCapabilityCard(context, state),
+            const SizedBox(height: 16),
+            // 二、视频标签管理
+            _buildVideoTagManagementCard(context, state),
             const SizedBox(height: 16),
             // 本地索引与后台异步采集控制卡片
             Container(
@@ -694,26 +684,15 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Widget _buildAiTaggingCard(BuildContext context, AppState state) {
-    final cfg = state.aiTaggingConfig;
-    final svc = state.aiTagging;
+  Widget _buildAiCapabilityCard(BuildContext context, AppState state) {
+    final cfg = state.aiConfig;
+    final providers = cfg.providers;
 
-    AiTaggingConfig buildDraft({bool? enabled, bool? autoTagOnIdle}) =>
-        AiTaggingConfig(
-          enabled: enabled ?? cfg.enabled,
-          autoTagOnIdle: autoTagOnIdle ?? cfg.autoTagOnIdle,
-          baseUrl: _aiBaseUrlCtrl.text.trim(),
-          apiKey: _aiApiKeyCtrl.text.trim(),
-          model: _aiModelCtrl.text.trim(),
-        );
-
-    void applyPreset(String baseUrl, String model) {
-      setState(() {
-        _aiBaseUrlCtrl.text = baseUrl;
-        _aiModelCtrl.text = model;
-      });
-      state.saveAiTaggingConfig(buildDraft());
-    }
+    String proxyLabel(String mode) => switch (mode) {
+      'direct' => '直连',
+      'proxy' => '系统代理',
+      _ => '智能路由',
+    };
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -728,38 +707,637 @@ class _SettingsPageState extends State<SettingsPage> {
           Row(
             children: [
               const Icon(
-                Icons.auto_awesome_rounded,
+                Icons.hub_outlined,
+                color: TVBoxColors.accent,
+                size: 22,
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'AI 能力配置',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      '全软件通用 AI 底座，支持配置多个服务源并单选启用其一',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: TVBoxColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              FilledButton.icon(
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('添加 AI 源'),
+                onPressed: () => _showAiProviderDialog(context, state),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (providers.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: TVBoxColors.background,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: TVBoxColors.divider),
+              ),
+              child: const Text(
+                '暂未配置 AI 服务源，点击右上角「添加 AI 源」即可接入 OpenAI / DeepSeek / Ollama 或自建网关。',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: TVBoxColors.textSecondary,
+                ),
+              ),
+            )
+          else
+            ...providers.map((p) {
+              final isActive = cfg.activeProviderId == p.id;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: TVBoxColors.background,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isActive
+                        ? TVBoxColors.accent.withValues(alpha: 0.7)
+                        : TVBoxColors.divider,
+                  ),
+                ),
+                child: ListTile(
+                  onTap: () => state.setActiveAiProvider(p.id),
+                  leading: Icon(
+                    isActive
+                        ? Icons.radio_button_checked_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    color: isActive
+                        ? TVBoxColors.accent
+                        : TVBoxColors.textSecondary,
+                  ),
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          p.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (isActive) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: TVBoxColors.accent.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Text(
+                            '当前启用',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: TVBoxColors.accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white10,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          proxyLabel(p.proxyMode),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: TVBoxColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  subtitle: Text(
+                    '${p.baseUrl}  ·  模型：${p.model.isEmpty ? "未选择" : p.model}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: TVBoxColors.textSecondary,
+                    ),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton.icon(
+                        icon: const Icon(
+                          Icons.wifi_tethering_rounded,
+                          size: 15,
+                        ),
+                        label: const Text('测试连接', style: TextStyle(fontSize: 12)),
+                        onPressed: () => _testAiProvider(context, state, p),
+                      ),
+                      IconButton(
+                        tooltip: '编辑',
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        onPressed: () =>
+                            _showAiProviderDialog(context, state, existing: p),
+                      ),
+                      IconButton(
+                        tooltip: '删除',
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        onPressed: () => state.removeAiProvider(p.id),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _testAiProvider(
+    BuildContext context,
+    AppState state,
+    AiProvider provider,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(content: Text('正在测试「${provider.name}」连接…')),
+    );
+    final (ok, msg) = await state.aiTagging.testConnection(provider);
+    if (!context.mounted) return;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(ok ? '✅ $msg' : '❌ $msg')));
+  }
+
+  Future<void> _showAiProviderDialog(
+    BuildContext context,
+    AppState state, {
+    AiProvider? existing,
+  }) async {
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final baseUrlCtrl = TextEditingController(text: existing?.baseUrl ?? '');
+    final apiKeyCtrl = TextEditingController(text: existing?.apiKey ?? '');
+    final modelCtrl = TextEditingController(text: existing?.model ?? '');
+    var proxyMode = existing?.proxyMode ?? 'auto';
+    var obscureKey = true;
+    var models = List<String>.from(existing?.cachedModels ?? const []);
+    var selectedModel = existing?.model ?? '';
+    if (selectedModel.isNotEmpty &&
+        models.isNotEmpty &&
+        !models.contains(selectedModel)) {
+      models.insert(0, selectedModel);
+    }
+    var manualModel = models.isEmpty;
+    var fetchingModels = false;
+    var testing = false;
+    String? statusMsg;
+    var statusOk = true;
+
+    AiProvider buildDraft() {
+      final finalModel = manualModel ? modelCtrl.text.trim() : selectedModel;
+      final url = baseUrlCtrl.text.trim();
+      final fallbackName = Uri.tryParse(url)?.host ?? '自定义 AI';
+      return AiProvider(
+        id: existing?.id ?? 'ai_${DateTime.now().millisecondsSinceEpoch}',
+        name: nameCtrl.text.trim().isEmpty
+            ? (fallbackName.isEmpty ? '自定义 AI' : fallbackName)
+            : nameCtrl.text.trim(),
+        baseUrl: url,
+        apiKey: apiKeyCtrl.text.trim(),
+        model: finalModel,
+        proxyMode: proxyMode,
+        cachedModels: models,
+      );
+    }
+
+    final saved = await showDialog<AiProvider>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          void applyPreset(
+            String presetName,
+            String baseUrl,
+            String defaultModel,
+            String mode,
+          ) {
+            setDlgState(() {
+              if (nameCtrl.text.trim().isEmpty) nameCtrl.text = presetName;
+              baseUrlCtrl.text = baseUrl;
+              modelCtrl.text = defaultModel;
+              selectedModel = defaultModel;
+              proxyMode = mode;
+              statusMsg = null;
+            });
+          }
+
+          Future<void> doFetchModels() async {
+            setDlgState(() {
+              fetchingModels = true;
+              statusMsg = '正在从 /v1/models 获取模型列表…';
+              statusOk = true;
+            });
+            final (ok, fetched, msg) = await state.aiTagging.fetchModels(
+              buildDraft(),
+            );
+            if (!ctx.mounted) return;
+            setDlgState(() {
+              fetchingModels = false;
+              statusOk = ok;
+              statusMsg = msg;
+              if (ok && fetched.isNotEmpty) {
+                models = List<String>.from(fetched);
+                manualModel = false;
+                if (selectedModel.isEmpty || !models.contains(selectedModel)) {
+                  selectedModel = models.first;
+                  modelCtrl.text = selectedModel;
+                }
+              }
+            });
+          }
+
+          Future<void> doTest() async {
+            setDlgState(() {
+              testing = true;
+              statusMsg = '正在测试对话接口连接…';
+              statusOk = true;
+            });
+            final (ok, msg) = await state.aiTagging.testConnection(
+              buildDraft(),
+            );
+            if (!ctx.mounted) return;
+            setDlgState(() {
+              testing = false;
+              statusOk = ok;
+              statusMsg = msg;
+            });
+          }
+
+          return AlertDialog(
+            backgroundColor: TVBoxColors.surface,
+            title: Text(existing == null ? '添加 AI 源' : '编辑 AI 源'),
+            content: SizedBox(
+              width: 520,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          label: const Text(
+                            'Ollama 本地',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () => applyPreset(
+                            'Ollama 本地',
+                            'http://127.0.0.1:11434/v1',
+                            'qwen2.5:7b',
+                            'direct',
+                          ),
+                        ),
+                        ActionChip(
+                          label: const Text(
+                            'DeepSeek',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () => applyPreset(
+                            'DeepSeek',
+                            'https://api.deepseek.com/v1',
+                            'deepseek-chat',
+                            'auto',
+                          ),
+                        ),
+                        ActionChip(
+                          label: const Text(
+                            'OpenAI',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () => applyPreset(
+                            'OpenAI',
+                            'https://api.openai.com/v1',
+                            'gpt-4o-mini',
+                            'auto',
+                          ),
+                        ),
+                        ActionChip(
+                          label: const Text(
+                            '通义千问',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          onPressed: () => applyPreset(
+                            '通义千问',
+                            'https://dashscope.aliyuncs.com/compatible-mode/v1',
+                            'qwen-turbo',
+                            'auto',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '名称（如 自建网关 / DeepSeek）',
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: baseUrlCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'API Base URL',
+                        hintText: 'http://host:port 或 https://api.deepseek.com/v1',
+                        helperText: '仅填主机与端口时将自动补全 /v1',
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: apiKeyCtrl,
+                      obscureText: obscureKey,
+                      decoration: InputDecoration(
+                        labelText: 'API Key（本地 Ollama 可留空）',
+                        isDense: true,
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscureKey
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 18,
+                          ),
+                          onPressed: () =>
+                              setDlgState(() => obscureKey = !obscureKey),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Text(
+                          '网络模式：',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: TVBoxColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        for (final item in const [
+                          ('auto', '智能路由'),
+                          ('direct', '直连'),
+                          ('proxy', '系统代理'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(
+                                item.$2,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              selected: proxyMode == item.$1,
+                              onSelected: (_) =>
+                                  setDlgState(() => proxyMode = item.$1),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Text(
+                          '模型选择',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (models.isNotEmpty)
+                          TextButton(
+                            onPressed: () => setDlgState(() {
+                              manualModel = !manualModel;
+                              if (manualModel) {
+                                modelCtrl.text = selectedModel;
+                              } else if (models.contains(modelCtrl.text.trim())) {
+                                selectedModel = modelCtrl.text.trim();
+                              }
+                            }),
+                            child: Text(
+                              manualModel ? '切换下拉选择' : '手动输入',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        OutlinedButton.icon(
+                          icon: fetchingModels
+                              ? const SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh_rounded, size: 15),
+                          label: const Text(
+                            '获取模型',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          onPressed: fetchingModels ? null : doFetchModels,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (!manualModel && models.isNotEmpty)
+                      DropdownButtonFormField<String>(
+                        initialValue: models.contains(selectedModel)
+                            ? selectedModel
+                            : models.first,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: '从服务端选择模型',
+                          isDense: true,
+                        ),
+                        items: models
+                            .map(
+                              (m) => DropdownMenuItem(
+                                value: m,
+                                child: Text(
+                                  m,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          if (v == null) return;
+                          setDlgState(() {
+                            selectedModel = v;
+                            modelCtrl.text = v;
+                          });
+                        },
+                      )
+                    else
+                      TextField(
+                        controller: modelCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '模型名称',
+                          hintText: '点击上方「获取模型」下拉选择，或手动输入',
+                          isDense: true,
+                        ),
+                        onChanged: (v) => selectedModel = v.trim(),
+                      ),
+                    if (statusMsg != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (statusOk
+                                  ? const Color(0xFF1DB954)
+                                  : Colors.redAccent)
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          statusMsg!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: statusOk
+                                ? const Color(0xFF4ADE80)
+                                : Colors.redAccent.shade100,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton.icon(
+                icon: testing
+                    ? const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.wifi_tethering_rounded, size: 15),
+                label: const Text('测试连接'),
+                onPressed: testing ? null : doTest,
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final draft = buildDraft();
+                  if (draft.baseUrl.isEmpty) {
+                    setDlgState(() {
+                      statusOk = false;
+                      statusMsg = '请填写 API Base URL';
+                    });
+                    return;
+                  }
+                  Navigator.pop(ctx, draft);
+                },
+                child: const Text('保存'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (saved != null) {
+      await state.upsertAiProvider(saved, activate: existing == null);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已保存 AI 源「${saved.name}」')),
+        );
+      }
+    }
+  }
+
+  Widget _buildVideoTagManagementCard(BuildContext context, AppState state) {
+    final cfg = state.aiConfig;
+    final active = cfg.activeProvider;
+    final svc = state.aiTagging;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: TVBoxColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: TVBoxColors.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.label_outline_rounded,
                 color: TVBoxColors.accent,
                 size: 22,
               ),
               const SizedBox(width: 10),
               const Expanded(
                 child: Text(
-                  'AI 给视频打标签（语义标签 + 成人内容精准识别）',
+                  '视频标签管理',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                 ),
               ),
               if (svc.running)
-                const Padding(
-                  padding: EdgeInsets.only(right: 10),
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: TVBoxColors.accent,
-                    ),
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: TVBoxColors.accent,
                   ),
                 ),
-              Switch(
-                value: cfg.enabled,
-                onChanged: (v) => state.saveAiTaggingConfig(
-                  buildDraft(enabled: v),
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 6),
+          Text(
+            active != null
+                ? '当前使用 AI 源：${active.name}（${active.model.isEmpty ? "未选模型" : active.model}）'
+                : '请先在上方「AI 能力配置」中添加并启用一个 AI 源',
+            style: const TextStyle(
+              fontSize: 12,
+              color: TVBoxColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 4),
           Text(
             '状态：${svc.statusText}',
             style: const TextStyle(
@@ -767,142 +1345,31 @@ class _SettingsPageState extends State<SettingsPage> {
               color: TVBoxColors.textSecondary,
             ),
           ),
-          const SizedBox(height: 12),
-          // 常用预设快捷按钮
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ActionChip(
-                label: const Text('Ollama 本地 (免费)', style: TextStyle(fontSize: 12)),
-                onPressed: () =>
-                    applyPreset('http://127.0.0.1:11434/v1', 'qwen2.5:7b'),
-              ),
-              ActionChip(
-                label: const Text('DeepSeek', style: TextStyle(fontSize: 12)),
-                onPressed: () =>
-                    applyPreset('https://api.deepseek.com/v1', 'deepseek-chat'),
-              ),
-              ActionChip(
-                label: const Text('OpenAI', style: TextStyle(fontSize: 12)),
-                onPressed: () =>
-                    applyPreset('https://api.openai.com/v1', 'gpt-4o-mini'),
-              ),
-              ActionChip(
-                label: const Text('通义千问 DashScope', style: TextStyle(fontSize: 12)),
-                onPressed: () => applyPreset(
-                  'https://dashscope.aliyuncs.com/compatible-mode/v1',
-                  'qwen-turbo',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: TextField(
-                  controller: _aiBaseUrlCtrl,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: InputDecoration(
-                    labelText: 'OpenAI 兼容 API Base URL',
-                    isDense: true,
-                    filled: true,
-                    fillColor: TVBoxColors.background,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: _aiModelCtrl,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: InputDecoration(
-                    labelText: '模型名称',
-                    isDense: true,
-                    filled: true,
-                    fillColor: TVBoxColors.background,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: _aiApiKeyCtrl,
-                  obscureText: true,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: InputDecoration(
-                    labelText: 'API Key（本地 Ollama 可留空）',
-                    isDense: true,
-                    filled: true,
-                    fillColor: TVBoxColors.background,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           Wrap(
             spacing: 10,
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              OutlinedButton(
-                onPressed: () async {
-                  await state.saveAiTaggingConfig(buildDraft());
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('已保存 AI 打标配置')),
-                    );
-                  }
-                },
-                child: const Text('保存配置'),
-              ),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.wifi_tethering_rounded, size: 16),
-                label: const Text('测试连接'),
-                onPressed: () async {
-                  final draft = buildDraft();
-                  await state.saveAiTaggingConfig(draft);
-                  final (ok, msg) = await svc.testConnection(draft);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(ok ? '✅ $msg' : '❌ $msg')),
-                    );
-                  }
-                },
-              ),
               FilledButton.icon(
                 icon: Icon(
                   svc.running ? Icons.pause_rounded : Icons.auto_awesome_rounded,
                   size: 16,
                 ),
-                label: Text(svc.running ? '暂停打标' : '立即批量打标签'),
-                onPressed: () async {
-                  if (svc.running) {
-                    svc.pause();
-                    return;
-                  }
-                  final draft = buildDraft(enabled: true);
-                  await state.saveAiTaggingConfig(draft);
-                  svc.startBatchTagging();
-                },
+                label: Text(svc.running ? '暂停标注' : '开始批量打标签'),
+                onPressed: (active == null && !svc.running)
+                    ? null
+                    : () {
+                        if (svc.running) {
+                          svc.pause();
+                        } else {
+                          svc.startBatchTagging();
+                        }
+                      },
               ),
-              TextButton.icon(
+              OutlinedButton.icon(
                 icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                label: const Text('重置 AI 标注', style: TextStyle(fontSize: 12)),
+                label: const Text('重置标签'),
                 onPressed: svc.running ? null : svc.resetAll,
               ),
               Row(
@@ -911,9 +1378,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   Checkbox(
                     value: cfg.autoTagOnIdle,
                     activeColor: TVBoxColors.accent,
-                    onChanged: (v) => state.saveAiTaggingConfig(
-                      buildDraft(autoTagOnIdle: v ?? false),
-                    ),
+                    onChanged: (v) => state.setAiAutoTagOnIdle(v ?? false),
                   ),
                   const Text('新入库空闲自动打标', style: TextStyle(fontSize: 12)),
                 ],
