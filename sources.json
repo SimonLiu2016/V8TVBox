@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-31 21:39",
+  "updatedAt": "2026-12-31 22:05",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1010,6 +1010,104 @@
       "name": "虎牙资源",
       "api": "https://huyazy.com/api.php/provide/vod",
       "priority": 144,
+      "enabled": true
+    },
+    {
+      "id": "lajiaozy",
+      "name": "辣椒资源",
+      "api": "https://apilj.com/api.php/provide/vod/",
+      "priority": 145,
+      "enabled": true
+    },
+    {
+      "id": "suonizy",
+      "name": "索尼采集站",
+      "api": "https://suonizy.net/api.php/provide/vod/",
+      "priority": 146,
+      "enabled": true
+    },
+    {
+      "id": "aosikazy",
+      "name": "奥斯卡资源",
+      "api": "https://aosikazy.com/api.php/provide/vod",
+      "priority": 147,
+      "enabled": true
+    },
+    {
+      "id": "thzy1",
+      "name": "桃花资源",
+      "api": "https://thzy1.me/api.php/provide/vod",
+      "priority": 148,
+      "enabled": true
+    },
+    {
+      "id": "dyttcj",
+      "name": "天堂资源",
+      "api": "https://api.dyttcj.com/api.php/provide/vod",
+      "priority": 149,
+      "enabled": true
+    },
+    {
+      "id": "moduapi_cc",
+      "name": "魔都资源(备用)",
+      "api": "https://caiji.moduapi.cc/api.php/provide/vod",
+      "priority": 150,
+      "enabled": true
+    },
+    {
+      "id": "haohuazy_nw",
+      "name": "好华资源(直连)",
+      "api": "https://haohuazy.com/api.php/provide/vod/",
+      "priority": 151,
+      "enabled": true
+    },
+    {
+      "id": "wujin_plain",
+      "name": "无尽资源(直连)",
+      "api": "https://api.wujinapi.me/api.php/provide/vod/",
+      "priority": 152,
+      "enabled": true
+    },
+    {
+      "id": "hongniuzy2_nw",
+      "name": "红牛资源(直连)",
+      "api": "http://hongniuzy2.com/api.php/provide/vod/",
+      "priority": 153,
+      "enabled": true
+    },
+    {
+      "id": "jyzy_nophp",
+      "name": "金鹰资源(直连)",
+      "api": "https://jyzyapi.com/provide/vod/",
+      "priority": 154,
+      "enabled": true
+    },
+    {
+      "id": "shayuapi",
+      "name": "鲨鱼资源(新)",
+      "api": "https://shayuapi.com/api.php/provide/vod/",
+      "priority": 155,
+      "enabled": true
+    },
+    {
+      "id": "heiliaozyapi_nw",
+      "name": "黑料资源(直连)",
+      "api": "https://heiliaozyapi.com/api.php/provide/vod",
+      "priority": 156,
+      "enabled": true
+    },
+    {
+      "id": "apiyutu",
+      "name": "玉兔资源(新)",
+      "api": "https://apiyutu.com/api.php/provide/vod",
+      "priority": 157,
+      "enabled": true
+    },
+    {
+      "id": "douapi_cc",
+      "name": "豆豆资源(新)",
+      "api": "https://api.douapi.cc/api.php/provide/vod",
+      "priority": 158,
       "enabled": true
     }
   ]
