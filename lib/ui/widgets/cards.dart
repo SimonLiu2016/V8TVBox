@@ -96,7 +96,10 @@ class _VideoCardState extends State<VideoCard> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      V8PosterImage(imageUrl: widget.item.poster),
+                      V8PosterImage(
+                        imageUrl: widget.item.poster,
+                        fallbackUrls: widget.item.fallbackPosters,
+                      ),
                       // 左上角追剧「有更新」徽标
                       if (widget.hasUpdate)
                         Positioned(
@@ -355,7 +358,10 @@ class _PosterCardState extends State<PosterCard> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        V8PosterImage(imageUrl: widget.item.poster),
+                        V8PosterImage(
+                        imageUrl: widget.item.poster,
+                        fallbackUrls: widget.item.fallbackPosters,
+                      ),
                         if (widget.hasUpdate)
                           Positioned(
                             top: 6,

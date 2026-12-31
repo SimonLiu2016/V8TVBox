@@ -107,6 +107,7 @@ class _DetailPageState extends State<DetailPage> {
               children: [
                 V8PosterImage(
                   imageUrl: posterUrl,
+                  fallbackUrls: item.fallbackPosters,
                   fit: BoxFit.cover,
                   alignment: const Alignment(0, -0.25),
                   showFallbackIcon: false,
@@ -236,7 +237,10 @@ class _DetailPageState extends State<DetailPage> {
                 child: SizedBox(
                   width: 196,
                   height: 290,
-                  child: V8PosterImage(imageUrl: posterUrl),
+                  child: V8PosterImage(
+                    imageUrl: posterUrl,
+                    fallbackUrls: widget.item.fallbackPosters,
+                  ),
                 ),
               ),
               const SizedBox(width: 32),

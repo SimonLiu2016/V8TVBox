@@ -352,10 +352,11 @@ class CatalogDb {
       args.add('%$typeNameKeyword%');
     }
 
-    // 优先选带海报且最新更新的条目，按 normalized_title 去重
+    // 优先选带海报且最新更新的条目，并用 GROUP_CONCAT 聚合该片全部候选海报 URL 供自动 Fallback
     final rows = await _requireDb.rawQuery(
       '''
-      SELECT * FROM videos
+      SELECT *, GROUP_CONCAT(DISTINCT poster, '||') AS all_posters
+      FROM videos
       WHERE ${whereParts.join(' AND ')}
       GROUP BY normalized_title
       ORDER BY (CASE WHEN poster != '' THEN 1 ELSE 0 END) DESC,
@@ -368,25 +369,115 @@ class CatalogDb {
     return rows.map(_rowToVideoItem).toList();
   }
 
-  /// 本地毫秒级搜索（自动排除隐藏剧），按标题/类型/地区/年份模糊匹配。
-  Future<List<VideoItem>> searchLocal(String keyword, {int limit = 120}) async {
+  /// 本地毫秒级搜索与多维度筛选（自动排除隐藏剧）。
+  /// 支持仅按类型/国家地区/年份筛选（keyword 可为空），也支持关键词 + 标签联合过滤。
+  Future<List<VideoItem>> searchLocal(
+    String keyword, {
+    SearchFilter filter = const SearchFilter(),
+    int limit = 160,
+  }) async {
     if (!isOpen) return const [];
     final q = keyword.trim();
-    if (q.isEmpty) return const [];
-    final pattern = '%$q%';
-    final normPattern = '%${normalizeTitle(q)}%';
+    if (q.isEmpty && !filter.hasAny) return const [];
+
+    final whereParts = <String>[
+      'normalized_title NOT IN (SELECT normalized_title FROM hidden_items)',
+    ];
+    final args = <Object?>[];
+
+    if (q.isNotEmpty) {
+      final pattern = '%$q%';
+      final normPattern = '%${normalizeTitle(q)}%';
+      whereParts.add(
+        '(title LIKE ? OR normalized_title LIKE ? OR type_name LIKE ? OR area LIKE ?)',
+      );
+      args.addAll([pattern, normPattern, pattern, pattern]);
+    }
+
+    if (filter.categoryGroup.isNotEmpty) {
+      if (filter.categoryGroup == 'short') {
+        whereParts.add("(type_name LIKE '%短剧%' OR type_name LIKE '%漫剧%')");
+      } else {
+        whereParts.add('category_group = ?');
+        args.add(filter.categoryGroup);
+      }
+    }
+
+    if (filter.area.isNotEmpty) {
+      switch (filter.area) {
+        case '中国大陆':
+          whereParts.add(
+            "(area LIKE '%大陆%' OR area LIKE '%内地%' OR area = '中国' OR area = '国产')",
+          );
+          break;
+        case '中国香港':
+          whereParts.add("area LIKE '%香港%'");
+          break;
+        case '中国台湾':
+          whereParts.add("area LIKE '%台湾%'");
+          break;
+        case '其他':
+          whereParts.add(
+            "area != '' AND area NOT LIKE '%大陆%' AND area NOT LIKE '%内地%' "
+            "AND area != '中国' AND area NOT LIKE '%香港%' AND area NOT LIKE '%台湾%' "
+            "AND area NOT LIKE '%美国%' AND area NOT LIKE '%日本%' AND area NOT LIKE '%韩国%' "
+            "AND area NOT LIKE '%英国%' AND area NOT LIKE '%泰国%'",
+          );
+          break;
+        default:
+          whereParts.add('area LIKE ?');
+          args.add('%${filter.area}%');
+      }
+    }
+
+    if (filter.year.isNotEmpty) {
+      switch (filter.year) {
+        case '2020s':
+          whereParts.add(
+            "CAST(year AS INTEGER) >= 2020 AND CAST(year AS INTEGER) <= 2029",
+          );
+          break;
+        case '2010s':
+          whereParts.add(
+            "CAST(year AS INTEGER) >= 2010 AND CAST(year AS INTEGER) <= 2019",
+          );
+          break;
+        case 'earlier':
+          whereParts.add(
+            "CAST(year AS INTEGER) > 0 AND CAST(year AS INTEGER) < 2010",
+          );
+          break;
+        default:
+          whereParts.add('year = ?');
+          args.add(filter.year);
+      }
+    }
+
+    final orderClause = q.isNotEmpty
+        ? '''
+          ORDER BY (CASE WHEN title = ? THEN 0 WHEN title LIKE ? THEN 1 ELSE 2 END),
+                   (CASE WHEN poster != '' THEN 1 ELSE 0 END) DESC,
+                   vod_time DESC
+          '''
+        : '''
+          ORDER BY (CASE WHEN poster != '' THEN 1 ELSE 0 END) DESC,
+                   vod_time DESC,
+                   updated_at DESC
+          ''';
+    if (q.isNotEmpty) {
+      args.addAll([q, '$q%']);
+    }
+
     final rows = await _requireDb.rawQuery(
       '''
-      SELECT * FROM videos
-      WHERE normalized_title NOT IN (SELECT normalized_title FROM hidden_items)
-        AND (title LIKE ? OR normalized_title LIKE ? OR type_name LIKE ? OR area LIKE ?)
+      SELECT *, GROUP_CONCAT(DISTINCT poster, '||') AS all_posters
+      FROM videos
+      WHERE ${whereParts.join(' AND ')}
       GROUP BY normalized_title
-      ORDER BY (CASE WHEN title = ? THEN 0 WHEN title LIKE ? THEN 1 ELSE 2 END),
-               (CASE WHEN poster != '' THEN 1 ELSE 0 END) DESC,
-               vod_time DESC
+      $orderClause
       LIMIT ?
       ''',
-      [pattern, normPattern, pattern, pattern, q, '$q%', limit],
+      [...args, limit],
     );
     return rows.map(_rowToVideoItem).toList();
   }
@@ -422,20 +513,32 @@ class CatalogDb {
     await _requireDb.delete('source_sync_state');
   }
 
-  VideoItem _rowToVideoItem(Map<String, Object?> r) => VideoItem(
-    id: (r['vod_id'] as num).toInt(),
-    title: (r['title'] as String?) ?? '',
-    typeId: ((r['type_id'] as num?) ?? 0).toInt(),
-    typeName: (r['type_name'] as String?) ?? '',
-    poster: (r['poster'] as String?) ?? '',
-    slidePoster: (r['slide_poster'] as String?) ?? '',
-    remarks: (r['remarks'] as String?) ?? '',
-    year: (r['year'] as String?) ?? '',
-    area: (r['area'] as String?) ?? '',
-    rating: (r['rating'] as String?) ?? '',
-    sourceId: (r['source_id'] as String?) ?? '',
-    vodTime: (r['vod_time'] as String?) ?? '',
-  );
+  VideoItem _rowToVideoItem(Map<String, Object?> r) {
+    final primaryPoster = (r['poster'] as String?) ?? '';
+    final concat = (r['all_posters'] as String?) ?? '';
+    final fallbacks = concat
+        .split('||')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty && e != primaryPoster)
+        .toList();
+    return VideoItem(
+      id: (r['vod_id'] as num).toInt(),
+      title: (r['title'] as String?) ?? '',
+      typeId: ((r['type_id'] as num?) ?? 0).toInt(),
+      typeName: (r['type_name'] as String?) ?? '',
+      poster: primaryPoster.isNotEmpty
+          ? primaryPoster
+          : (fallbacks.isNotEmpty ? fallbacks.first : ''),
+      fallbackPosters: fallbacks,
+      slidePoster: (r['slide_poster'] as String?) ?? '',
+      remarks: (r['remarks'] as String?) ?? '',
+      year: (r['year'] as String?) ?? '',
+      area: (r['area'] as String?) ?? '',
+      rating: (r['rating'] as String?) ?? '',
+      sourceId: (r['source_id'] as String?) ?? '',
+      vodTime: (r['vod_time'] as String?) ?? '',
+    );
+  }
 
   // ---------- 源同步状态 ----------
 

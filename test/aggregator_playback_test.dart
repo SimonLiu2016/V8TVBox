@@ -9,6 +9,7 @@ import 'package:tvbox/models/models.dart';
 import 'package:tvbox/services/config_service.dart';
 import 'package:tvbox/services/download_service.dart';
 import 'package:tvbox/services/player_window_service.dart';
+import 'package:tvbox/services/poster_cache_service.dart';
 import 'package:tvbox/services/source_aggregator.dart';
 import 'package:tvbox/state/playback_store.dart';
 
@@ -376,6 +377,60 @@ high/index.m3u8
         extractBestVariantUrl(master, 'https://cdn.example/v/master.m3u8'),
         'https://cdn.example/v/high/index.m3u8',
       );
+    });
+
+    test('SearchFilter 支持地区别名、年份区间与短剧类型匹配', () {
+      const cnShort = VideoItem(
+        id: 1,
+        title: '逆袭短剧',
+        typeId: 10,
+        typeName: '爽文短剧',
+        poster: '',
+        remarks: '全集',
+        year: '2026',
+        area: '大陆',
+        rating: '',
+        sourceId: 'ffzy',
+      );
+      const oldUsMovie = VideoItem(
+        id: 2,
+        title: '黑客帝国',
+        typeId: 1,
+        typeName: '科幻片',
+        poster: '',
+        remarks: 'HD',
+        year: '1999',
+        area: '美国',
+        rating: '9.1',
+        sourceId: 'ffzy',
+      );
+      expect(
+        const SearchFilter(
+          categoryGroup: 'short',
+          area: '中国大陆',
+          year: '2026',
+        ).matches(cnShort),
+        isTrue,
+      );
+      expect(
+        const SearchFilter(
+          categoryGroup: 'movie',
+          area: '美国',
+          year: 'earlier',
+        ).matches(oldUsMovie),
+        isTrue,
+      );
+      expect(const SearchFilter(year: '2010s').matches(oldUsMovie), isFalse);
+    });
+
+    test('PosterCacheService 坏图床降权与多源候选排序', () {
+      final cache = PosterCacheService.forTest();
+      const badUrl = 'https://www.imgzy360.com:7788/p/1.jpg';
+      const goodUrl = 'https://web.feifeiacc.vip/p/1.jpg';
+
+      expect(cache.prioritizeUrls([badUrl, goodUrl]), [badUrl, goodUrl]);
+      cache.recordHostFailure(badUrl);
+      expect(cache.prioritizeUrls([badUrl, goodUrl]), [goodUrl, badUrl]);
     });
   });
 }

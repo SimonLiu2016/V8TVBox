@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/models.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
 import '../detail/detail_page.dart';
 import '../widgets/cards.dart';
 
-/// 搜索页：支持「使用本地索引」（默认勾选，毫秒级搜索）与取消勾选后的流式远程检索。
+/// 搜索页：支持「使用本地索引」（默认勾选）+ 类型/国家地区/上映年份多维度标签检索与过滤。
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key});
 
@@ -15,10 +16,48 @@ class SearchPage extends StatefulWidget {
 }
 
 class _SearchPageState extends State<SearchPage> {
+  static const _categoryOptions = [
+    ('', '全部'),
+    ('movie', '电影'),
+    ('drama', '剧集'),
+    ('variety', '综艺'),
+    ('anime', '动漫'),
+    ('short', '短剧'),
+  ];
+
+  static const _areaOptions = [
+    ('', '全部'),
+    ('中国大陆', '中国大陆'),
+    ('中国香港', '中国香港'),
+    ('中国台湾', '中国台湾'),
+    ('美国', '美国'),
+    ('日本', '日本'),
+    ('韩国', '韩国'),
+    ('英国', '英国'),
+    ('泰国', '泰国'),
+    ('其他', '其他'),
+  ];
+
+  static const _yearOptions = [
+    ('', '全部'),
+    ('2026', '2026'),
+    ('2025', '2025'),
+    ('2024', '2024'),
+    ('2023', '2023'),
+    ('2022', '2022'),
+    ('2020s', '2020年代'),
+    ('2010s', '2010年代'),
+    ('earlier', '更早'),
+  ];
+
   final _ctrl = TextEditingController();
   final _focus = FocusNode();
   String _keyword = '';
   bool _useLocalIndex = true;
+  SearchFilter _filter = const SearchFilter();
+  bool _showFilters = true;
+
+  bool get _hasActiveQuery => _keyword.isNotEmpty || _filter.hasAny;
 
   @override
   void dispose() {
@@ -27,16 +66,42 @@ class _SearchPageState extends State<SearchPage> {
     super.dispose();
   }
 
-  Future<void> _doSearch(String kw, {bool? overrideLocal}) async {
-    final trimmed = kw.trim();
-    if (trimmed.isEmpty) return;
-    _focus.unfocus();
+  Future<void> _doSearch({
+    String? keyword,
+    bool? overrideLocal,
+    SearchFilter? overrideFilter,
+  }) async {
+    final kw = (keyword ?? _ctrl.text).trim();
     final useLocal = overrideLocal ?? _useLocalIndex;
+    final filter = overrideFilter ?? _filter;
+    if (kw.isEmpty && !filter.hasAny) {
+      setState(() {
+        _keyword = '';
+        _useLocalIndex = useLocal;
+        _filter = filter;
+      });
+      context.read<AppState>().clearSearch();
+      return;
+    }
+    _focus.unfocus();
     setState(() {
-      _keyword = trimmed;
+      _keyword = kw;
       _useLocalIndex = useLocal;
+      _filter = filter;
     });
-    await context.read<AppState>().search(trimmed, useLocalIndex: useLocal);
+    await context.read<AppState>().search(
+      kw,
+      useLocalIndex: useLocal,
+      filter: filter,
+    );
+  }
+
+  void _updateFilter(SearchFilter next) {
+    _doSearch(overrideFilter: next);
+  }
+
+  void _resetFilters() {
+    _doSearch(overrideFilter: const SearchFilter());
   }
 
   @override
@@ -49,7 +114,7 @@ class _SearchPageState extends State<SearchPage> {
         padding: const EdgeInsets.only(top: 64),
         child: Column(
           children: [
-            // 内联搜索栏 + 「使用本地索引」选项
+            // 顶部搜索栏 + 使用本地索引开关 + 筛选展开按钮
             Padding(
               padding: const EdgeInsets.fromLTRB(36, 14, 36, 8),
               child: Row(
@@ -77,12 +142,12 @@ class _SearchPageState extends State<SearchPage> {
                               focusNode: _focus,
                               style: const TextStyle(fontSize: 15),
                               decoration: const InputDecoration(
-                                hintText: '搜索电影、剧集、综艺、动漫…',
+                                hintText: '搜索片名、演员，或直接点下方标签组合筛选…',
                                 border: InputBorder.none,
                                 isDense: true,
                               ),
                               textInputAction: TextInputAction.search,
-                              onSubmitted: (v) => _doSearch(v),
+                              onSubmitted: (v) => _doSearch(keyword: v),
                             ),
                           ),
                           if (_ctrl.text.isNotEmpty || _keyword.isNotEmpty)
@@ -94,12 +159,11 @@ class _SearchPageState extends State<SearchPage> {
                               ),
                               onPressed: () {
                                 _ctrl.clear();
-                                setState(() => _keyword = '');
-                                context.read<AppState>().clearSearch();
+                                _doSearch(keyword: '');
                               },
                             ),
                           FilledButton(
-                            onPressed: () => _doSearch(_ctrl.text),
+                            onPressed: () => _doSearch(keyword: _ctrl.text),
                             style: FilledButton.styleFrom(
                               backgroundColor: TVBoxColors.accent,
                               padding: const EdgeInsets.symmetric(
@@ -113,15 +177,60 @@ class _SearchPageState extends State<SearchPage> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 12),
+                  // 筛选面板展开/折叠按钮
+                  Tooltip(
+                    message: _showFilters ? '收起筛选标签' : '展开类型/地区/年份筛选',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(() => _showFilters = !_showFilters),
+                      child: Container(
+                        height: 46,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: _filter.hasAny
+                              ? TVBoxColors.accent.withValues(alpha: 0.18)
+                              : TVBoxColors.surface,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _filter.hasAny
+                                ? TVBoxColors.accent
+                                : TVBoxColors.divider,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.tune_rounded,
+                              size: 18,
+                              color: _filter.hasAny
+                                  ? TVBoxColors.accent
+                                  : Colors.white70,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '筛选',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: _filter.hasAny
+                                    ? TVBoxColors.accent
+                                    : Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                   // 使用本地索引勾选框（默认勾选）
                   InkWell(
                     borderRadius: BorderRadius.circular(8),
                     onTap: () {
-                      setState(() => _useLocalIndex = !_useLocalIndex);
-                      if (_keyword.isNotEmpty) {
-                        _doSearch(_keyword, overrideLocal: _useLocalIndex);
-                      }
+                      final next = !_useLocalIndex;
+                      _doSearch(overrideLocal: next);
                     },
                     child: Container(
                       height: 46,
@@ -142,11 +251,7 @@ class _SearchPageState extends State<SearchPage> {
                             value: _useLocalIndex,
                             activeColor: TVBoxColors.accent,
                             onChanged: (v) {
-                              final next = v ?? true;
-                              setState(() => _useLocalIndex = next);
-                              if (_keyword.isNotEmpty) {
-                                _doSearch(_keyword, overrideLocal: next);
-                              }
+                              _doSearch(overrideLocal: v ?? true);
                             },
                           ),
                           Column(
@@ -177,6 +282,62 @@ class _SearchPageState extends State<SearchPage> {
                 ],
               ),
             ),
+            // 多维度筛选标签区（类型 / 国家地区 / 上映年份）
+            if (_showFilters)
+              Container(
+                margin: const EdgeInsets.fromLTRB(36, 0, 36, 8),
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                decoration: BoxDecoration(
+                  color: TVBoxColors.surface.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: TVBoxColors.divider),
+                ),
+                child: Column(
+                  children: [
+                    _filterRow(
+                      label: '类型',
+                      options: _categoryOptions,
+                      selected: _filter.categoryGroup,
+                      onPick: (val) =>
+                          _updateFilter(_filter.copyWith(categoryGroup: val)),
+                      trailing: _filter.hasAny
+                          ? TextButton.icon(
+                              icon: const Icon(Icons.refresh_rounded, size: 14),
+                              label: const Text(
+                                '重置筛选',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: _resetFilters,
+                            )
+                          : null,
+                    ),
+                    const SizedBox(height: 6),
+                    _filterRow(
+                      label: '地区',
+                      options: _areaOptions,
+                      selected: _filter.area,
+                      onPick: (val) =>
+                          _updateFilter(_filter.copyWith(area: val)),
+                    ),
+                    const SizedBox(height: 6),
+                    _filterRow(
+                      label: '年份',
+                      options: _yearOptions,
+                      selected: _filter.year,
+                      onPick: (val) =>
+                          _updateFilter(_filter.copyWith(year: val)),
+                    ),
+                  ],
+                ),
+              ),
             // 检索状态条（非阻塞）
             if (state.searchProgressText.isNotEmpty || state.searchStreaming)
               Padding(
@@ -209,8 +370,7 @@ class _SearchPageState extends State<SearchPage> {
                           '改从远程源实时检索',
                           style: TextStyle(fontSize: 12),
                         ),
-                        onPressed: () =>
-                            _doSearch(_keyword, overrideLocal: false),
+                        onPressed: () => _doSearch(overrideLocal: false),
                       ),
                   ],
                 ),
@@ -222,12 +382,79 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  Widget _filterRow({
+    required String label,
+    required List<(String, String)> options,
+    required String selected,
+    required ValueChanged<String> onPick,
+    Widget? trailing,
+  }) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 42,
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: TVBoxColors.textSecondary,
+            ),
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: options.map((opt) {
+                final (value, text) = opt;
+                final active = selected == value;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => onPick(value),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? TVBoxColors.accent
+                            : Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        text,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: active
+                              ? Colors.white
+                              : TVBoxColors.textSecondary,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+        if (trailing != null) trailing,
+      ],
+    );
+  }
+
   Widget _body(AppState state) {
-    if (_keyword.isEmpty) {
+    if (!_hasActiveQuery) {
       if (state.searchHistory.isEmpty) {
         return const Center(
           child: Text(
-            '输入关键词开始搜索（默认启用本地索引毫秒级检索）',
+            '输入关键词开始搜索，或直接点击上方「类型 / 地区 / 年份」组合筛选',
             style: TextStyle(color: TVBoxColors.textSecondary),
           ),
         );
@@ -253,7 +480,7 @@ class _SearchPageState extends State<SearchPage> {
                       backgroundColor: TVBoxColors.surface,
                       onPressed: () {
                         _ctrl.text = kw;
-                        _doSearch(kw);
+                        _doSearch(keyword: kw);
                       },
                     ),
                   )
@@ -282,15 +509,20 @@ class _SearchPageState extends State<SearchPage> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (_useLocalIndex)
+                if (_useLocalIndex && _keyword.isNotEmpty)
                   FilledButton.icon(
                     icon: const Icon(Icons.cloud_outlined, size: 18),
                     label: const Text('从远程源搜索'),
-                    onPressed: () => _doSearch(_keyword, overrideLocal: false),
+                    onPressed: () => _doSearch(overrideLocal: false),
+                  )
+                else if (_filter.hasAny)
+                  OutlinedButton(
+                    onPressed: _resetFilters,
+                    child: const Text('重置筛选条件'),
                   )
                 else
                   FilledButton(
-                    onPressed: () => _doSearch(_keyword),
+                    onPressed: () => _doSearch(),
                     child: const Text('重试'),
                   ),
               ],

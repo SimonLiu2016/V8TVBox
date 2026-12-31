@@ -328,6 +328,7 @@ class _HeroCardState extends State<_HeroCard> {
                 scale: 1.15,
                 child: V8PosterImage(
                   imageUrl: item.poster,
+                  fallbackUrls: item.fallbackPosters,
                   fit: BoxFit.cover,
                   showFallbackIcon: false,
                 ),
@@ -520,7 +521,10 @@ class _HeroCardState extends State<_HeroCard> {
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10.5),
-                        child: V8PosterImage(imageUrl: item.poster),
+                        child: V8PosterImage(
+                          imageUrl: item.poster,
+                          fallbackUrls: item.fallbackPosters,
+                        ),
                       ),
                     ),
                   ),

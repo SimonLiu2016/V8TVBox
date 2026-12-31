@@ -9,6 +9,7 @@ import '../services/catalog_crawler.dart';
 import '../services/catalog_db.dart';
 import '../services/config_service.dart';
 import '../services/download_service.dart';
+import '../services/poster_cache_service.dart';
 import '../services/source_aggregator.dart';
 
 /// 全局应用状态：源配置、本地 SQLite 索引、后台异步采集、收藏/追剧/隐藏、离线下载与流式检索。
@@ -19,6 +20,7 @@ class AppState extends ChangeNotifier {
     timeout: const Duration(seconds: 6),
   );
   final CatalogDb catalogDb = CatalogDb();
+  final PosterCacheService posterCache = PosterCacheService.instance;
   late CatalogCrawler crawler;
   late DownloadService downloads;
 
@@ -100,6 +102,8 @@ class AppState extends ChangeNotifier {
     aggregator = SourceAggregator(client: client, concurrency: 8);
 
     await catalogDb.init();
+    await posterCache.init();
+    posterCache.addListener(notifyListeners);
     downloads = DownloadService(db: catalogDb);
     await downloads.init();
     downloads.addListener(notifyListeners);
@@ -189,6 +193,14 @@ class AppState extends ChangeNotifier {
     _homeDramas = results[2];
     _homeVariety = results[3];
     _homeAnime = results[4];
+    // 后台低速预热首屏海报缓存
+    if (_homeItems.isNotEmpty) {
+      unawaited(
+        posterCache.prewarmPosters(
+          _homeItems.take(40).map((e) => e.allPosters).toList(),
+        ),
+      );
+    }
   }
 
   // ---------- 分类 ----------
@@ -252,15 +264,18 @@ class AppState extends ChangeNotifier {
   Future<void> search(
     String keyword, {
     bool useLocalIndex = true,
+    SearchFilter filter = const SearchFilter(),
   }) async {
     final kw = keyword.trim();
-    if (kw.isEmpty) return;
+    if (kw.isEmpty && !filter.hasAny) return;
     await _searchSub?.cancel();
     _searchSub = null;
 
     _searchError = null;
     _searchProgressText = '';
-    _addToHistory(kw);
+    if (kw.isNotEmpty) {
+      _addToHistory(kw);
+    }
 
     if (useLocalIndex && catalogDb.isOpen) {
       _searchLoading = true;
@@ -268,13 +283,19 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       try {
         final sw = Stopwatch()..start();
-        final local = await catalogDb.searchLocal(kw, limit: 160);
+        final local = await catalogDb.searchLocal(
+          kw,
+          filter: filter,
+          limit: 200,
+        );
         sw.stop();
         _searchResults = local;
         _searchProgressText =
             '本地索引命中 ${local.length} 条（耗时 ${sw.elapsedMilliseconds}ms）';
         if (local.isEmpty) {
-          _searchError = '本地索引未找到「$kw」，可取消勾选「使用本地索引」或点击下方远程搜索';
+          _searchError = kw.isNotEmpty
+              ? '本地索引未找到「$kw」，可取消勾选「使用本地索引」或点击下方远程搜索'
+              : '当前筛选条件下本地暂无匹配影片，可放宽条件或在设置中继续深采';
         }
       } catch (e) {
         _searchError = e.toString();
@@ -285,7 +306,15 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    // 远程流式并发搜索：最快源先出，不死等慢源
+    // 远程流式检索需要关键词（MacCMS 远程搜索接口必须传 wd）
+    if (kw.isEmpty) {
+      _searchResults = [];
+      _searchError = '远程检索需要输入关键词；不输关键词筛选请勾选「使用本地索引」';
+      notifyListeners();
+      return;
+    }
+
+    // 远程流式并发搜索：最快源先出，不死等慢源，并套用多维过滤条件
     _searchLoading = true;
     _searchStreaming = true;
     _searchResults = [];
@@ -301,11 +330,14 @@ class AppState extends ChangeNotifier {
         )
         .listen(
           (agg) {
-            _searchResults = agg.items;
+            final matched = filter.hasAny
+                ? agg.items.where(filter.matches).toList()
+                : agg.items;
+            _searchResults = matched;
             _searchLoading = false;
             final done = agg.succeededSources + agg.failedSources;
             _searchProgressText =
-                '远程流式检索中（$done/${enabledSources.length} 源 · 已找到 ${agg.items.length} 条）';
+                '远程流式检索中（$done/${enabledSources.length} 源 · 匹配 ${matched.length} 条）';
             if (agg.items.isNotEmpty) {
               unawaited(catalogDb.upsertVideos(agg.items));
             }
@@ -322,7 +354,7 @@ class AppState extends ChangeNotifier {
             _searchLoading = false;
             _searchStreaming = false;
             if (_searchResults.isEmpty) {
-              _searchError = '未找到与「$kw」相关的内容';
+              _searchError = '未找到与当前条件匹配的内容';
               _searchProgressText = '';
             } else {
               _searchProgressText = '远程检索完成 · 共找到 ${_searchResults.length} 条';
@@ -506,6 +538,7 @@ class AppState extends ChangeNotifier {
     _searchSub?.cancel();
     crawler.dispose();
     downloads.dispose();
+    posterCache.removeListener(notifyListeners);
     super.dispose();
   }
 }

@@ -122,6 +122,62 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+            // 本地海报缓存管理卡片（300 MB LRU 上限）
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: TVBoxColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: TVBoxColors.divider),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.photo_library_outlined,
+                    color: TVBoxColors.accent,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '本地海报缓存（上限 300 MB · 自动多源容错）',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '已缓存 ${state.posterCache.cachedCount} 张海报 · '
+                          '占用 ${(state.posterCache.cachedBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+                          '${state.posterCache.prewarming ? " · 后台预热中…" : ""}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: TVBoxColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+                    label: const Text('清理海报缓存'),
+                    onPressed: () async {
+                      await state.posterCache.clearCache();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('本地海报缓存已清空')),
+                        );
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 28),
             Row(
               children: [

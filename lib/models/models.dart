@@ -132,6 +132,102 @@ String classifyCategoryGroup(String typeName) {
   return 'other';
 }
 
+/// 搜索页多维度过滤条件（类型、国家/地区、上映年份）。
+class SearchFilter {
+  final String categoryGroup; // '' | movie | drama | variety | anime | short
+  final String area; // '' | 中国大陆 | 中国香港 | 中国台湾 | 美国 | 日本 | 韩国 | 英国 | 泰国 | 其他
+  final String year; // '' | 2026 | 2025 | 2024 | 2023 | 2022 | 2020s | 2010s | earlier
+
+  const SearchFilter({
+    this.categoryGroup = '',
+    this.area = '',
+    this.year = '',
+  });
+
+  bool get hasAny =>
+      categoryGroup.isNotEmpty || area.isNotEmpty || year.isNotEmpty;
+
+  SearchFilter copyWith({
+    String? categoryGroup,
+    String? area,
+    String? year,
+  }) => SearchFilter(
+    categoryGroup: categoryGroup ?? this.categoryGroup,
+    area: area ?? this.area,
+    year: year ?? this.year,
+  );
+
+  /// 远程流式结果或内存列表通用匹配判断。
+  bool matches(VideoItem v) {
+    if (categoryGroup.isNotEmpty) {
+      if (categoryGroup == 'short') {
+        final t = v.typeName;
+        if (!t.contains('短剧') && !t.contains('漫剧')) return false;
+      } else if (v.categoryGroup != categoryGroup) {
+        return false;
+      }
+    }
+    if (area.isNotEmpty && !matchesArea(v.area, area)) {
+      return false;
+    }
+    if (year.isNotEmpty && !matchesYear(v.year, year)) {
+      return false;
+    }
+    return true;
+  }
+
+  /// 地区别名兼容匹配（例如「中国大陆」同时匹配「大陆」「内地」「中国」）。
+  static bool matchesArea(String rawArea, String target) {
+    final a = rawArea.trim();
+    if (target.isEmpty) return true;
+    switch (target) {
+      case '中国大陆':
+        return a.contains('大陆') ||
+            a.contains('内地') ||
+            a == '中国' ||
+            a == '国产';
+      case '中国香港':
+        return a.contains('香港');
+      case '中国台湾':
+        return a.contains('台湾');
+      case '其他':
+        if (a.isEmpty) return false;
+        const known = [
+          '大陆',
+          '内地',
+          '中国',
+          '香港',
+          '台湾',
+          '美国',
+          '日本',
+          '韩国',
+          '英国',
+          '泰国',
+        ];
+        return !known.any(a.contains);
+      default:
+        return a.contains(target);
+    }
+  }
+
+  /// 年份精确/年代区间匹配。
+  static bool matchesYear(String rawYear, String target) {
+    final y = int.tryParse(rawYear.trim());
+    if (target.isEmpty) return true;
+    if (y == null || y <= 0) return false;
+    switch (target) {
+      case '2020s':
+        return y >= 2020 && y <= 2029;
+      case '2010s':
+        return y >= 2010 && y <= 2019;
+      case 'earlier':
+        return y < 2010;
+      default:
+        return rawYear.trim() == target;
+    }
+  }
+}
+
 /// 列表/搜索返回的视频条目
 class VideoItem {
   final int id;
@@ -139,6 +235,7 @@ class VideoItem {
   final int typeId;
   final String typeName;
   final String poster;
+  final List<String> fallbackPosters; // 同片在其他源的候选海报（去重）
   final String slidePoster; // 横版轮播图（若有）
   final String remarks; // 更新状态，如「更新至第05集」
   final String year;
@@ -153,6 +250,7 @@ class VideoItem {
     required this.typeId,
     required this.typeName,
     required this.poster,
+    this.fallbackPosters = const [],
     this.slidePoster = '',
     required this.remarks,
     required this.year,
@@ -163,6 +261,21 @@ class VideoItem {
   });
 
   String get categoryGroup => classifyCategoryGroup(typeName);
+
+  /// 合并主海报与全部候选海报（去空去重）。
+  List<String> get allPosters {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final raw in [poster, ...fallbackPosters]) {
+      final u = raw.trim();
+      if (u.isEmpty) continue;
+      final normalized = u.startsWith('//') ? 'https:$u' : u;
+      if (seen.add(normalized)) {
+        out.add(normalized);
+      }
+    }
+    return out;
+  }
 
   /// 从 Maccms list/videolist 项解析
   factory VideoItem.fromListJson(
@@ -191,6 +304,7 @@ class VideoItem {
     'typeId': typeId,
     'typeName': typeName,
     'poster': poster,
+    'fallbackPosters': fallbackPosters,
     'slidePoster': slidePoster,
     'remarks': remarks,
     'year': year,
@@ -206,6 +320,9 @@ class VideoItem {
     typeId: (json['typeId'] as num?)?.toInt() ?? 0,
     typeName: json['typeName'] as String? ?? '',
     poster: json['poster'] as String? ?? '',
+    fallbackPosters: (json['fallbackPosters'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .toList(),
     slidePoster: json['slidePoster'] as String? ?? '',
     remarks: json['remarks'] as String? ?? '',
     year: json['year'] as String? ?? '',
