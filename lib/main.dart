@@ -23,14 +23,83 @@ void main(List<String> args) {
 }
 
 /// 主浏览窗口应用（V8TV）。
-class TvBoxApp extends StatelessWidget {
+class TvBoxApp extends StatefulWidget {
   const TvBoxApp({super.key});
 
   @override
+  State<TvBoxApp> createState() => _TvBoxAppState();
+}
+
+class _TvBoxAppState extends State<TvBoxApp> {
+  late Future<(AppState, PlaybackStore)> _initFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _initFuture = _init();
+  }
+
+  void _retryInit() {
+    setState(() {
+      _initFuture = _init();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return FutureBuilder(
-      future: _init(),
+    return FutureBuilder<(AppState, PlaybackStore)>(
+      future: _initFuture,
       builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return MaterialApp(
+            title: 'V8TV',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              backgroundColor: TVBoxColors.background,
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        color: TVBoxColors.accent,
+                        size: 48,
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        '应用初始化失败',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 460),
+                        child: Text(
+                          '${snapshot.error}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: TVBoxColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      FilledButton(
+                        onPressed: _retryInit,
+                        child: const Text('重试启动'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
         if (!snapshot.hasData) {
           return MaterialApp(
             title: 'V8TV',

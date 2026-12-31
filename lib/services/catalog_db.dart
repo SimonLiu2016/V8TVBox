@@ -355,7 +355,7 @@ class CatalogDb {
     // 优先选带海报且最新更新的条目，并用 GROUP_CONCAT 聚合该片全部候选海报 URL 供自动 Fallback
     final rows = await _requireDb.rawQuery(
       '''
-      SELECT *, GROUP_CONCAT(DISTINCT poster, '||') AS all_posters
+      SELECT *, GROUP_CONCAT(poster, '||') AS all_posters
       FROM videos
       WHERE ${whereParts.join(' AND ')}
       GROUP BY normalized_title
@@ -470,7 +470,7 @@ class CatalogDb {
 
     final rows = await _requireDb.rawQuery(
       '''
-      SELECT *, GROUP_CONCAT(DISTINCT poster, '||') AS all_posters
+      SELECT *, GROUP_CONCAT(poster, '||') AS all_posters
       FROM videos
       WHERE ${whereParts.join(' AND ')}
       GROUP BY normalized_title
@@ -520,6 +520,7 @@ class CatalogDb {
         .split('||')
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty && e != primaryPoster)
+        .toSet()
         .toList();
     return VideoItem(
       id: (r['vod_id'] as num).toInt(),

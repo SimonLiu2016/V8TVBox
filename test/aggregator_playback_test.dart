@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -431,6 +432,14 @@ high/index.m3u8
       expect(cache.prioritizeUrls([badUrl, goodUrl]), [badUrl, goodUrl]);
       cache.recordHostFailure(badUrl);
       expect(cache.prioritizeUrls([badUrl, goodUrl]), [goodUrl, badUrl]);
+    });
+
+    test('CatalogDb SQL 禁止使用 SQLite 不支持的双参数 GROUP_CONCAT(DISTINCT ...)', () {
+      final src = File('lib/services/catalog_db.dart').readAsStringSync();
+      expect(
+        RegExp(r'GROUP_CONCAT\s*\(\s*DISTINCT\s+[^,)]+,').hasMatch(src),
+        isFalse,
+      );
     });
   });
 }

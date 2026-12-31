@@ -181,25 +181,29 @@ class AppState extends ChangeNotifier {
 
   Future<void> _loadHomeFromDb() async {
     if (!catalogDb.isOpen) return;
-    final results = await Future.wait([
-      catalogDb.queryVideos(limit: 40),
-      catalogDb.queryVideos(categoryGroup: 'movie', limit: 30),
-      catalogDb.queryVideos(categoryGroup: 'drama', limit: 30),
-      catalogDb.queryVideos(categoryGroup: 'variety', limit: 30),
-      catalogDb.queryVideos(categoryGroup: 'anime', limit: 30),
-    ]);
-    _homeItems = results[0];
-    _homeMovies = results[1];
-    _homeDramas = results[2];
-    _homeVariety = results[3];
-    _homeAnime = results[4];
-    // 后台低速预热首屏海报缓存
-    if (_homeItems.isNotEmpty) {
-      unawaited(
-        posterCache.prewarmPosters(
-          _homeItems.take(40).map((e) => e.allPosters).toList(),
-        ),
-      );
+    try {
+      final results = await Future.wait([
+        catalogDb.queryVideos(limit: 40),
+        catalogDb.queryVideos(categoryGroup: 'movie', limit: 30),
+        catalogDb.queryVideos(categoryGroup: 'drama', limit: 30),
+        catalogDb.queryVideos(categoryGroup: 'variety', limit: 30),
+        catalogDb.queryVideos(categoryGroup: 'anime', limit: 30),
+      ]);
+      _homeItems = results[0];
+      _homeMovies = results[1];
+      _homeDramas = results[2];
+      _homeVariety = results[3];
+      _homeAnime = results[4];
+      // 后台低速预热首屏海报缓存
+      if (_homeItems.isNotEmpty) {
+        unawaited(
+          posterCache.prewarmPosters(
+            _homeItems.take(40).map((e) => e.allPosters).toList(),
+          ),
+        );
+      }
+    } catch (_) {
+      // 本地读取异常不阻断应用启动，后续自动回退远程加载
     }
   }
 
