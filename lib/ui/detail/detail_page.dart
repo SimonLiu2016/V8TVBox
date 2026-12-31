@@ -9,6 +9,7 @@ import '../../services/player_window_service.dart';
 import '../../services/window_service.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
+import '../category/search_page.dart';
 import '../widgets/poster_image.dart';
 
 /// 独立沉浸式详情页：无标题栏顶栏 + 电影感背景海报 + 收藏/追剧/隐藏操作 + 内联线路/选集与离线下载。
@@ -280,7 +281,45 @@ class _DetailPageState extends State<DetailPage> {
                         _meta(d.typeName),
                         _meta(d.remarks),
                         for (final tag in widget.item.aiTags)
-                          _meta('# $tag'),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(4),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => SearchPage(
+                                  initialAiTag: tag,
+                                  standalone: true,
+                                ),
+                              ),
+                            ),
+                            child: Tooltip(
+                              message: '按标签「$tag」检索同类影片',
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: TVBoxColors.accent.withValues(
+                                    alpha: 0.16,
+                                  ),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: TVBoxColors.accent.withValues(
+                                      alpha: 0.45,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  '# $tag',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 20),

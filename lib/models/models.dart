@@ -142,10 +142,11 @@ String classifyCategoryGroup(String typeName) {
   return 'other';
 }
 
-/// 搜索页多维度过滤与排序条件（频道、题材含伦理/成人、地区、年份、状态、评分、排序）。
+/// 搜索页多维度过滤与排序条件（频道、题材含伦理/成人、AI 语义标签、地区、年份、状态、评分、排序）。
 class SearchFilter {
   final String categoryGroup; // '' | movie | drama | variety | anime | short | doc | sports
   final String genre; // '' | 剧情 | 动作 | 喜剧 | 爱情 | 科幻 | 悬疑 | 恐怖 | 古装 | 都市 | 战争 | 伦理 | 成人
+  final String aiTag; // '' | 任意 AI 语义标签（如「悬疑」「甜宠」「限制级」）
   final String area; // '' | 中国大陆 | 中国香港 | 中国台湾 | 美国 | 日本 | 韩国 | 英国 | 泰国 | 法国 | 其他
   final String year; // '' | 2026 | 2025 | 2024 | 2023 | 2022 | 2020s | 2010s | earlier
   final String status; // '' | completed | ongoing | hd | cn
@@ -155,6 +156,7 @@ class SearchFilter {
   const SearchFilter({
     this.categoryGroup = '',
     this.genre = '',
+    this.aiTag = '',
     this.area = '',
     this.year = '',
     this.status = '',
@@ -165,6 +167,7 @@ class SearchFilter {
   bool get hasAny =>
       categoryGroup.isNotEmpty ||
       genre.isNotEmpty ||
+      aiTag.isNotEmpty ||
       area.isNotEmpty ||
       year.isNotEmpty ||
       status.isNotEmpty ||
@@ -173,6 +176,7 @@ class SearchFilter {
   int get activeCount =>
       (categoryGroup.isNotEmpty ? 1 : 0) +
       (genre.isNotEmpty ? 1 : 0) +
+      (aiTag.isNotEmpty ? 1 : 0) +
       (area.isNotEmpty ? 1 : 0) +
       (year.isNotEmpty ? 1 : 0) +
       (status.isNotEmpty ? 1 : 0) +
@@ -181,6 +185,7 @@ class SearchFilter {
   SearchFilter copyWith({
     String? categoryGroup,
     String? genre,
+    String? aiTag,
     String? area,
     String? year,
     String? status,
@@ -189,6 +194,7 @@ class SearchFilter {
   }) => SearchFilter(
     categoryGroup: categoryGroup ?? this.categoryGroup,
     genre: genre ?? this.genre,
+    aiTag: aiTag ?? this.aiTag,
     area: area ?? this.area,
     year: year ?? this.year,
     status: status ?? this.status,
@@ -206,8 +212,15 @@ class SearchFilter {
         return false;
       }
     }
-    if (genre.isNotEmpty && !matchesGenre(v.typeName, genre)) {
+    if (genre.isNotEmpty &&
+        !matchesGenre(v.typeName, genre) &&
+        !v.aiTags.any((tag) => matchesGenre(tag, genre))) {
       return false;
+    }
+    if (aiTag.isNotEmpty) {
+      final needle = aiTag.trim().toLowerCase();
+      final hit = v.aiTags.any((t) => t.toLowerCase().contains(needle));
+      if (!hit) return false;
     }
     if (area.isNotEmpty && !matchesArea(v.area, area)) {
       return false;

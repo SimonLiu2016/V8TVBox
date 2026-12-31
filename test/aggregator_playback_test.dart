@@ -9,6 +9,7 @@ import 'package:tvbox/data/maccms_client.dart';
 import 'package:tvbox/models/models.dart';
 import 'package:tvbox/services/adult_classifier.dart';
 import 'package:tvbox/services/ai_tagging_service.dart';
+import 'package:tvbox/services/catalog_db.dart';
 import 'package:tvbox/services/config_service.dart';
 import 'package:tvbox/services/download_service.dart';
 import 'package:tvbox/services/player_window_service.dart';
@@ -711,6 +712,35 @@ high/index.m3u8
         year: '2025',
       );
       expect(fallbackTags, ['动作片', '香港', '2025年']);
+    });
+
+    test('SearchFilter 支持 aiTag 匹配且题材筛选同步命中 aiTags', () {
+      const item = VideoItem(
+        id: 101,
+        title: '隐秘的角落',
+        typeId: 2,
+        typeName: '国产剧',
+        poster: '',
+        remarks: '全12集',
+        year: '2020',
+        area: '中国大陆',
+        rating: '8.9',
+        sourceId: 'ffzy',
+        aiTags: ['悬疑烧脑', '犯罪', '家庭'],
+      );
+      expect(const SearchFilter(aiTag: '悬疑').matches(item), isTrue);
+      expect(const SearchFilter(aiTag: '甜宠').matches(item), isFalse);
+      // 原始 typeName 是「国产剧」，但 aiTags 含「悬疑烧脑」，题材选「悬疑」也应命中
+      expect(const SearchFilter(genre: '悬疑').matches(item), isTrue);
+    });
+
+    test('aggregateAiTagCounts 按去重影片计数并降序返回 Top N', () {
+      final top = aggregateAiTagCounts(
+        const ['悬疑,犯罪,悬疑', '悬疑,家庭', '甜宠,都市', '犯罪,动作'],
+        limit: 3,
+      );
+      expect(top.map((e) => e.tag).toList(), ['悬疑', '犯罪', '动作']);
+      expect(top.first.count, 2);
     });
   });
 }

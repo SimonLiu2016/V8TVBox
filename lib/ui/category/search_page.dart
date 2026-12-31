@@ -7,9 +7,12 @@ import '../../theme/app_theme.dart';
 import '../detail/detail_page.dart';
 import '../widgets/cards.dart';
 
-/// 搜索页：支持「使用本地索引」（默认勾选）+ 6 维标签（频道/题材含伦理与成人/地区/年份/状态/评分）+ 排序。
+/// 搜索页：支持「使用本地索引」（默认勾选）+ 7 维标签（频道/题材含伦理与成人/AI 标签/地区/年份/状态/评分）+ 排序。
 class SearchPage extends StatefulWidget {
-  const SearchPage({super.key});
+  final String? initialAiTag;
+  final bool standalone;
+
+  const SearchPage({super.key, this.initialAiTag, this.standalone = false});
 
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -96,8 +99,33 @@ class _SearchPageState extends State<SearchPage> {
   bool _useLocalIndex = true;
   SearchFilter _filter = const SearchFilter();
   bool _showFilters = true;
+  List<({String tag, int count})> _topTags = const [];
+  bool? _lastChildProtected;
+  int _lastTaggedCount = -1;
 
   bool get _hasActiveQuery => _keyword.isNotEmpty || _filter.hasAny;
+
+  @override
+  void initState() {
+    super.initState();
+    final initTag = widget.initialAiTag?.trim() ?? '';
+    if (initTag.isNotEmpty) {
+      _filter = SearchFilter(aiTag: initTag);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _doSearch(overrideLocal: true, overrideFilter: _filter);
+      });
+    }
+  }
+
+  Future<void> _loadTopTags(AppState state) async {
+    final excludeAdult = state.childProtectionEnabled;
+    final tags = await state.catalogDb.topAiTags(
+      excludeAdult: excludeAdult,
+      limit: 28,
+    );
+    if (!mounted) return;
+    setState(() => _topTags = tags);
+  }
 
   @override
   void dispose() {
@@ -148,25 +176,81 @@ class _SearchPageState extends State<SearchPage> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final childProtected = state.childProtectionEnabled;
+    final taggedCount = state.aiTagging.taggedCount;
+    if (_lastChildProtected != childProtected ||
+        _lastTaggedCount != taggedCount) {
+      _lastChildProtected = childProtected;
+      _lastTaggedCount = taggedCount;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadTopTags(state);
+      });
+    }
+
     final visibleGenreOptions = childProtected
         ? _genreOptions
               .where((opt) => opt.$1 != '伦理' && opt.$1 != '成人')
               .toList()
         : _genreOptions;
-    // 若儿童保护刚被重新开启，自动清除已选的伦理/成人题材
-    if (childProtected && (_filter.genre == '伦理' || _filter.genre == '成人')) {
+    // 若儿童保护刚被重新开启，自动清除已选的伦理/成人题材或限制级 AI 标签
+    const restrictedAiTags = {'成人', '限制级', '伦理', '里番', '福利', '情色', '三级'};
+    if (childProtected &&
+        (_filter.genre == '伦理' ||
+            _filter.genre == '成人' ||
+            restrictedAiTags.contains(_filter.aiTag))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _updateFilter(_filter.copyWith(genre: ''));
+        if (mounted) {
+          _updateFilter(
+            _filter.copyWith(
+              genre: (_filter.genre == '伦理' || _filter.genre == '成人')
+                  ? ''
+                  : _filter.genre,
+              aiTag: restrictedAiTags.contains(_filter.aiTag)
+                  ? ''
+                  : _filter.aiTag,
+            ),
+          );
+        }
       });
     }
     final activeCount = _filter.activeCount;
 
-    return ColoredBox(
+    final aiTagOptions = <(String, String)>[
+      ('', '全部'),
+      if (_filter.aiTag.isNotEmpty &&
+          !_topTags.any((t) => t.tag == _filter.aiTag))
+        (_filter.aiTag, '# ${_filter.aiTag}'),
+      ..._topTags.map((t) => (t.tag, '${t.tag} (${t.count})')),
+    ];
+
+    final content = ColoredBox(
       color: TVBoxColors.background,
       child: Padding(
-        padding: const EdgeInsets.only(top: 64),
+        padding: EdgeInsets.only(top: widget.standalone ? 36 : 64),
         child: Column(
           children: [
+            if (widget.standalone)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(28, 0, 36, 4),
+                child: Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
+                      tooltip: '返回',
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      _filter.aiTag.isNotEmpty
+                          ? '标签检索 · # ${_filter.aiTag}'
+                          : '影片检索',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             // 顶部搜索栏 + 筛选折叠按钮 + 使用本地索引开关
             Padding(
               padding: const EdgeInsets.fromLTRB(36, 14, 36, 8),
@@ -376,6 +460,18 @@ class _SearchPageState extends State<SearchPage> {
                       onPick: (val) =>
                           _updateFilter(_filter.copyWith(genre: val)),
                     ),
+                    if (aiTagOptions.length > 1) ...[
+                      const SizedBox(height: 6),
+                      _filterRow(
+                        label: 'AI标签',
+                        options: aiTagOptions,
+                        selected: _filter.aiTag,
+                        onPick: (val) => _doSearch(
+                          overrideLocal: true,
+                          overrideFilter: _filter.copyWith(aiTag: val),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 6),
                     _filterRow(
                       label: '地区',
@@ -517,6 +613,9 @@ class _SearchPageState extends State<SearchPage> {
         ),
       ),
     );
+    return widget.standalone
+        ? Scaffold(backgroundColor: TVBoxColors.background, body: content)
+        : content;
   }
 
   Widget _filterRow({
@@ -529,7 +628,7 @@ class _SearchPageState extends State<SearchPage> {
     return Row(
       children: [
         SizedBox(
-          width: 42,
+          width: 48,
           child: Text(
             label,
             style: const TextStyle(

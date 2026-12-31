@@ -6,6 +6,7 @@ import '../../models/models.dart';
 import '../../services/ai_tagging_service.dart';
 import '../../state/app_state.dart';
 import '../../theme/app_theme.dart';
+import '../category/search_page.dart';
 import '../widgets/about_help_dialog.dart';
 
 /// 设置页：儿童保护 + AI 能力配置 + 视频标签管理 + 本地索引与后台异步采集控制 + 外置源与远程订阅 + 视频源管理。
@@ -1368,6 +1369,11 @@ class _SettingsPageState extends State<SettingsPage> {
                       },
               ),
               OutlinedButton.icon(
+                icon: const Icon(Icons.local_offer_outlined, size: 16),
+                label: const Text('查看标签分布'),
+                onPressed: () => _showTagDistributionDialog(context, state),
+              ),
+              OutlinedButton.icon(
                 icon: const Icon(Icons.restart_alt_rounded, size: 16),
                 label: const Text('重置标签'),
                 onPressed: svc.running ? null : svc.resetAll,
@@ -1384,6 +1390,97 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showTagDistributionDialog(
+    BuildContext context,
+    AppState state,
+  ) async {
+    final excludeAdult = state.childProtectionEnabled;
+    final tags = await state.catalogDb.topAiTags(
+      excludeAdult: excludeAdult,
+      limit: 60,
+    );
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: TVBoxColors.surface,
+        title: Row(
+          children: [
+            const Icon(
+              Icons.local_offer_outlined,
+              color: TVBoxColors.accent,
+              size: 20,
+            ),
+            const SizedBox(width: 8),
+            const Text('影片标签分布（点击即可检索）'),
+          ],
+        ),
+        content: SizedBox(
+          width: 560,
+          height: 360,
+          child: tags.isEmpty
+              ? const Center(
+                  child: Text(
+                    '暂无已生成的标签，请先点击「开始批量打标签」。',
+                    style: TextStyle(color: TVBoxColors.textSecondary),
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      excludeAdult
+                          ? '当前已开启儿童保护，仅展示常规标签（Top ${tags.length}）；关闭儿童保护后可查看全部标签。'
+                          : '当前展示全库高频标签（Top ${tags.length}），点击任意标签直达检索结果。',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: TVBoxColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: tags
+                              .map(
+                                (t) => ActionChip(
+                                  label: Text(
+                                    '${t.tag} (${t.count})',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  backgroundColor: TVBoxColors.background,
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => SearchPage(
+                                          initialAiTag: t.tag,
+                                          standalone: true,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('关闭'),
           ),
         ],
       ),

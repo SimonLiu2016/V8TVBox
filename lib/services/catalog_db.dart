@@ -528,12 +528,19 @@ class CatalogDb {
     if (filter.genre.isNotEmpty) {
       final kws = SearchFilter.genreKeywords(filter.genre);
       if (kws.isNotEmpty) {
-        final clauses = kws.map((_) => 'type_name LIKE ?').join(' OR ');
+        final clauses = kws
+            .map((_) => '(type_name LIKE ? OR ai_tags LIKE ?)')
+            .join(' OR ');
         whereParts.add('($clauses)');
         for (final k in kws) {
-          args.add('%$k%');
+          args.addAll(['%$k%', '%$k%']);
         }
       }
+    }
+
+    if (filter.aiTag.isNotEmpty) {
+      whereParts.add('ai_tags LIKE ?');
+      args.add('%${filter.aiTag.trim()}%');
     }
 
     if (filter.area.isNotEmpty) {
@@ -671,6 +678,25 @@ class CatalogDb {
       [categoryGroup],
     );
     return rows.map((r) => r['type_name'] as String).toList();
+  }
+
+  /// 统计本地索引中高频 AI 语义标签（按去重片名聚合，自动遵循儿童保护开关）。
+  Future<List<({String tag, int count})>> topAiTags({
+    bool excludeAdult = true,
+    int limit = 28,
+  }) async {
+    if (!isOpen) return const [];
+    final adultClause = excludeAdult ? 'AND is_adult = 0' : '';
+    final rows = await _requireDb.rawQuery('''
+      SELECT normalized_title, MAX(ai_tags) AS tags
+      FROM videos
+      WHERE ai_tags != '' $adultClause
+      GROUP BY normalized_title
+    ''');
+    return aggregateAiTagCounts(
+      rows.map((r) => (r['tags'] as String?) ?? ''),
+      limit: limit,
+    );
   }
 
   // ---------- AI 批量打标签查询与回写 ----------
@@ -1086,4 +1112,31 @@ class CatalogDb {
     await _db?.close();
     _db = null;
   }
+}
+
+/// 将多部去重影片的逗号分隔 `ai_tags` 聚合计数并按频次降序返回前 [limit] 项。
+List<({String tag, int count})> aggregateAiTagCounts(
+  Iterable<String> rawTagCsvList, {
+  int limit = 28,
+}) {
+  final counts = <String, int>{};
+  for (final csv in rawTagCsvList) {
+    if (csv.trim().isEmpty) continue;
+    final seenInMovie = <String>{};
+    for (final part in csv.split(',')) {
+      final t = part.trim();
+      if (t.isNotEmpty && seenInMovie.add(t)) {
+        counts[t] = (counts[t] ?? 0) + 1;
+      }
+    }
+  }
+  final entries = counts.entries.toList()
+    ..sort((a, b) {
+      final cmp = b.value.compareTo(a.value);
+      return cmp != 0 ? cmp : a.key.compareTo(b.key);
+    });
+  return entries
+      .take(limit)
+      .map((e) => (tag: e.key, count: e.value))
+      .toList();
 }
