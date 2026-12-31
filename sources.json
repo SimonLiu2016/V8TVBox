@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-31 15:11",
+  "updatedAt": "2026-12-31 16:07",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -415,6 +415,34 @@
       "name": "小吉资源",
       "api": "https://api.xiaojizy.live/provide/vod",
       "priority": 59,
+      "enabled": true
+    },
+    {
+      "id": "rytv",
+      "name": "如意TV备用",
+      "api": "https://cj.rytvapi.com/api.php/provide/vod",
+      "priority": 60,
+      "enabled": true
+    },
+    {
+      "id": "diyizy",
+      "name": "第一资源",
+      "api": "https://caiji.diyizy.net/api.php/provide/vod",
+      "priority": 61,
+      "enabled": true
+    },
+    {
+      "id": "mtzy5",
+      "name": "漫图资源",
+      "api": "https://mtzy5.com/api.php/provide/vod",
+      "priority": 62,
+      "enabled": true
+    },
+    {
+      "id": "360zytv",
+      "name": "360TV备用",
+      "api": "https://360zy.tv/api.php/provide/vod",
+      "priority": 63,
       "enabled": true
     }
   ]
