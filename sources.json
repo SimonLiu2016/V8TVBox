@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-01 18:40",
+  "updatedAt": "2027-01-01 19:24",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1115,6 +1115,13 @@
       "name": "极速资源(新)",
       "api": "http://www.jisuziyuan.com/api.php/provide/vod",
       "priority": 159,
+      "enabled": true
+    },
+    {
+      "id": "dd.jzcbed.xyz",
+      "name": "DD资源",
+      "api": "https://dd.jzcbed.xyz/api.php/provide/vod",
+      "priority": 160,
       "enabled": true
     }
   ]
