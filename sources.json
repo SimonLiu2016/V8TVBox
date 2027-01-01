@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-01 19:24",
+  "updatedAt": "2027-01-01 20:22",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1122,6 +1122,20 @@
       "name": "DD资源",
       "api": "https://dd.jzcbed.xyz/api.php/provide/vod",
       "priority": 160,
+      "enabled": true
+    },
+    {
+      "id": "dyttzy5.tv",
+      "name": "dyttzy5.tv",
+      "api": "http://dyttzy5.tv/api.php/provide/vod",
+      "priority": 161,
+      "enabled": true
+    },
+    {
+      "id": "tyyszyapi.com",
+      "name": "tyyszyapi.com",
+      "api": "https://tyyszyapi.com/api.php/provide/vod/at",
+      "priority": 162,
       "enabled": true
     }
   ]
