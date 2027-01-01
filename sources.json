@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-01 20:22",
+  "updatedAt": "2027-01-01 22:06",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1136,6 +1136,20 @@
       "name": "tyyszyapi.com",
       "api": "https://tyyszyapi.com/api.php/provide/vod/at",
       "priority": 162,
+      "enabled": true
+    },
+    {
+      "id": "maoyanzy_com",
+      "name": "maoyanzy.com",
+      "api": "https://maoyanzy.com/api.php/provide/vod",
+      "priority": 163,
+      "enabled": true
+    },
+    {
+      "id": "yyzy_apijson",
+      "name": "优质资源库(apijson)",
+      "api": "https://api.yyzy-tv.vip/inc/apijson.php",
+      "priority": 164,
       "enabled": true
     }
   ]
