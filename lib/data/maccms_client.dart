@@ -318,27 +318,37 @@ class MaccmsClient {
     final raw = json['list'];
     if (raw is! List) return const [];
     final baseUri = sourceApi.isNotEmpty ? Uri.tryParse(sourceApi) : null;
-    return raw
-        .whereType<Map<String, dynamic>>()
-        .map((e) {
-          final pic = (e['vod_pic'] ?? '').toString().trim();
-          if (baseUri != null &&
-              pic.isNotEmpty &&
-              !pic.startsWith('http://') &&
-              !pic.startsWith('https://') &&
-              !pic.startsWith('//')) {
-            final resolved = baseUri
-                .resolve(pic.startsWith('/') ? pic : '/$pic')
-                .toString();
-            return VideoItem.fromListJson(
-              {...e, 'vod_pic': resolved},
-              sourceId: sourceId,
-            );
-          }
-          return VideoItem.fromListJson(e, sourceId: sourceId);
-        })
-        .where((v) => v.title.isNotEmpty)
-        .toList();
+    final out = <VideoItem>[];
+    for (final e in raw.whereType<Map<String, dynamic>>()) {
+      // 单条影片级过滤：若列表已返回 vod_play_url，但剔除官采网页与私有加密串后无任何可播线路，
+      // 直接丢弃不入库、不展示（彻底杜绝「列表里有、点进去无选集」的空壳片）。
+      final pu = (e['vod_play_url'] ?? '').toString().trim();
+      if (pu.isNotEmpty) {
+        final pf = (e['vod_play_from'] ?? '').toString();
+        if (parsePlaySources(playUrl: pu, playFrom: pf, playNote: '').isEmpty) {
+          continue;
+        }
+      }
+      final pic = (e['vod_pic'] ?? '').toString().trim();
+      final VideoItem item;
+      if (baseUri != null &&
+          pic.isNotEmpty &&
+          !pic.startsWith('http://') &&
+          !pic.startsWith('https://') &&
+          !pic.startsWith('//')) {
+        final resolved = baseUri
+            .resolve(pic.startsWith('/') ? pic : '/$pic')
+            .toString();
+        item = VideoItem.fromListJson(
+          {...e, 'vod_pic': resolved},
+          sourceId: sourceId,
+        );
+      } else {
+        item = VideoItem.fromListJson(e, sourceId: sourceId);
+      }
+      if (item.title.isNotEmpty) out.add(item);
+    }
+    return out;
   }
 }
 

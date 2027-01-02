@@ -832,6 +832,9 @@ class AppState extends ChangeNotifier {
         .map((s) => targetIds.contains(s.id) ? s.copyWith(enabled: false) : s)
         .toList();
     await saveSources(next);
+    await catalogDb.deleteVideosBySourceIds(targetIds);
+    await crawler.refreshCount();
+    await _loadHomeFromDb();
     await refreshSourceScores(reloadPrefs: false);
     return targetIds.length;
   }
@@ -1137,8 +1140,15 @@ class AppState extends ChangeNotifier {
   Future<void> toggleSource(String id) async {
     final idx = _sources.indexWhere((s) => s.id == id);
     if (idx < 0) return;
-    _sources[idx] = _sources[idx].copyWith(enabled: !_sources[idx].enabled);
+    final nextEnabled = !_sources[idx].enabled;
+    _sources[idx] = _sources[idx].copyWith(enabled: nextEnabled);
     await saveSources(_sources);
+    if (!nextEnabled) {
+      await catalogDb.deleteVideosBySourceIds([id]);
+      await crawler.refreshCount();
+      await _loadHomeFromDb();
+      notifyListeners();
+    }
   }
 
   Future<void> addSource(Source source) async {
@@ -1149,6 +1159,10 @@ class AppState extends ChangeNotifier {
   Future<void> removeSource(String id) async {
     _sources.removeWhere((s) => s.id == id);
     await saveSources(_sources);
+    await catalogDb.deleteVideosBySourceIds([id]);
+    await crawler.refreshCount();
+    await _loadHomeFromDb();
+    notifyListeners();
   }
 
   Future<void> moveSource(String id, int delta) async {

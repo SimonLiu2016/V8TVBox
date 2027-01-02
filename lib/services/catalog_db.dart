@@ -984,6 +984,18 @@ class CatalogDb {
     await _requireDb.delete('source_sync_state');
   }
 
+  /// 删除指定已禁用/已移除视频源在本地索引中的残留记录。
+  Future<int> deleteVideosBySourceIds(Iterable<String> sourceIds) async {
+    if (!isOpen) return 0;
+    final ids = sourceIds.where((e) => e.isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return 0;
+    final placeholders = List.filled(ids.length, '?').join(',');
+    return _requireDb.rawDelete(
+      'DELETE FROM videos WHERE source_id IN ($placeholders)',
+      ids,
+    );
+  }
+
   VideoItem _rowToVideoItem(Map<String, Object?> r) {
     final primaryPoster = (r['poster'] as String?) ?? '';
     final concat = (r['all_posters'] as String?) ?? '';

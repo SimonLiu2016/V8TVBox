@@ -383,9 +383,9 @@ class _DetailPageState extends State<DetailPage> {
                       children: [
                         FilledButton.icon(
                           icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                          label: const Text(
-                            '立即播放',
-                            style: TextStyle(
+                          label: Text(
+                            hasSources ? '立即播放' : '暂无可播线路',
+                            style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
                             ),
@@ -401,7 +401,7 @@ class _DetailPageState extends State<DetailPage> {
                               borderRadius: BorderRadius.circular(6),
                             ),
                           ),
-                          onPressed: _playFirst,
+                          onPressed: hasSources ? _playFirst : null,
                         ),
                         // 快捷标记/取消成人内容按钮
                         OutlinedButton.icon(
@@ -533,7 +533,39 @@ class _DetailPageState extends State<DetailPage> {
             ],
           ),
           // 内联线路与选集网格（含单集下载按钮与本地已下载标识）
-          if (hasSources && activeSource != null) ...[
+          if (!hasSources) ...[
+            const SizedBox(height: 36),
+            const Divider(color: TVBoxColors.divider),
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: TVBoxColors.surface,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: TVBoxColors.divider),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 18,
+                    color: TVBoxColors.textSecondary,
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '该影片暂无可直链播放的线路（仅官采网页或私有加密线路已自动过滤）。',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: TVBoxColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (activeSource != null) ...[
             const SizedBox(height: 36),
             const Divider(color: TVBoxColors.divider),
             const SizedBox(height: 20),

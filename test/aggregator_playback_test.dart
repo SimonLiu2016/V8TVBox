@@ -960,5 +960,36 @@ seg0.ts
       expect(formatDlnaTime(const Duration(hours: 1, minutes: 2, seconds: 5)), '01:02:05');
       expect(parseDlnaTime('01:02:05.500'), const Duration(hours: 1, minutes: 2, seconds: 5));
     });
+
+    test('MaccmsClient.getList 单条影片级过滤：剔除仅含官采网页或私有加密串的空壳片', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeAdapter({
+        'mixed.example': _listJson([
+          {
+            'vod_id': 1,
+            'vod_name': '正常可播片',
+            'vod_play_from': 'ffm3u8',
+            'vod_play_url': 'HD\$https://cdn.example/1.m3u8',
+          },
+          {
+            'vod_id': 2,
+            'vod_name': '纯优酷官采空壳片',
+            'vod_play_from': 'youku',
+            'vod_play_url': '第01集\$https://v.youku.com/v_show/id_xxx.html',
+          },
+          {
+            'vod_id': 3,
+            'vod_name': '纯加密串空壳片',
+            'vod_play_from': 'NSYS',
+            'vod_play_url': '1\$NSYS-H7B3rzX6==|fcfeac',
+          },
+        ]),
+      }, {});
+      final client = MaccmsClient(dio: dio);
+      final res = await client.getList(
+        const Source(id: 'mixed', name: '混合源', api: 'https://mixed.example/api'),
+      );
+      expect(res.items.map((e) => e.title).toList(), ['正常可播片']);
+    });
   });
 }
