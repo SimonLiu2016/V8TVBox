@@ -12,6 +12,7 @@ class SourceListResult {
   final int pageCount;
   final int total;
   final List<Category> categories;
+  final bool hasPlayableUrls;
   final TvBoxError? error;
 
   const SourceListResult({
@@ -20,6 +21,7 @@ class SourceListResult {
     required this.pageCount,
     required this.total,
     required this.categories,
+    this.hasPlayableUrls = true,
     this.error,
   });
 
@@ -130,6 +132,7 @@ class MaccmsClient {
         pageCount: _asInt(json['pagecount']) ?? 1,
         total: _asInt(json['total']) ?? items.length,
         categories: categories,
+        hasPlayableUrls: _detectPlayableUrls(json),
       );
     } on TvBoxError catch (e) {
       return SourceListResult(
@@ -198,6 +201,22 @@ class MaccmsClient {
     return null;
   }
 
+  /// 检查列表样本的 `vod_play_url` 是否包含可播 HTTP 流（拦截整源都是私有加密串或官采网页的假源）。
+  bool _detectPlayableUrls(Map<String, dynamic> json) {
+    final raw = json['list'];
+    if (raw is! List || raw.isEmpty) return true;
+    var checkedWithUrl = 0;
+    for (final item in raw.whereType<Map<String, dynamic>>().take(6)) {
+      final pu = (item['vod_play_url'] ?? '').toString().trim();
+      if (pu.isEmpty) continue;
+      checkedWithUrl++;
+      final pf = (item['vod_play_from'] ?? '').toString();
+      final lines = parsePlaySources(playUrl: pu, playFrom: pf, playNote: '');
+      if (lines.isNotEmpty) return true;
+    }
+    return checkedWithUrl == 0;
+  }
+
   List<VideoItem> _parseVideoList(
     Map<String, dynamic> json, {
     String sourceId = '',
@@ -250,8 +269,8 @@ List<PlaySource> parsePlaySources({
       name: fromName.isEmpty ? note : fromName,
       episodes: eps,
     );
-    // 自动过滤纯官采网页线路（如 qq / youku / bilibili / qiyi 网页地址，mpv 无法直接解析）
-    if (ps.isAllOfficialWebPages) continue;
+    // 自动过滤不可播线路（非 HTTP 私有加密串如 NSYS/PAN1/JP，或 qq/youku/bilibili/qiyi 官采网页）
+    if (ps.isUnplayableLine) continue;
     result.add(ps);
   }
   // 稳定排序：将包含 .m3u8 / .mp4 等直链的线路排在最前，非直链分享页排在后

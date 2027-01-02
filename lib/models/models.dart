@@ -493,6 +493,12 @@ class Episode {
         u.contains('.ts');
   }
 
+  /// 是否为标准 HTTP/HTTPS URL（过滤私有加密串如 NSYS-... / PAN1-... / JP-...）
+  bool get isHttpUrl {
+    final u = url.trim().toLowerCase();
+    return u.startsWith('http://') || u.startsWith('https://');
+  }
+
   /// 是否为不可直接播放的官采视频网站网页链接（如腾讯/优酷/爱奇艺/B站/芒果等）
   bool get isOfficialWebPage {
     if (isDirect) return false;
@@ -513,6 +519,9 @@ class Episode {
     ];
     return officialHosts.any((h) => host == h || host.endsWith('.$h'));
   }
+
+  /// 是否明显不可直接播放（非 HTTP 私有加密串，或官采官网网页链接）
+  bool get isUnplayable => !isHttpUrl || isOfficialWebPage;
 
   @override
   bool operator ==(Object other) =>
@@ -544,6 +553,10 @@ class PlaySource {
   /// 该线路是否全部由官采网页链接组成（无任何可直链播放分集）
   bool get isAllOfficialWebPages =>
       episodes.isNotEmpty && episodes.every((e) => e.isOfficialWebPage);
+
+  /// 该线路是否全部由不可播地址组成（私有加密串或官采网页）
+  bool get isUnplayableLine =>
+      episodes.isNotEmpty && episodes.every((e) => e.isUnplayable);
 }
 
 /// 视频详情（含完整元数据与线路）

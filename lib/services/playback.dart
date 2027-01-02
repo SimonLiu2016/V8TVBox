@@ -50,6 +50,18 @@ class PlayUrlResolver {
     if (episode.isDirect) {
       return ResolvedPlayable(url: episode.url);
     }
+    if (!episode.isHttpUrl) {
+      return const ResolvedPlayable(
+        url: '',
+        error: '该线路为私有加密格式，无法直接播放，请切换其他线路',
+      );
+    }
+    if (episode.isOfficialWebPage) {
+      return const ResolvedPlayable(
+        url: '',
+        error: '该线路为视频网站官采网页，无法直接播放，请切换其他线路',
+      );
+    }
     try {
       final url = await _probe(episode.url);
       if (url != null) {

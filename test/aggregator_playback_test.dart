@@ -757,6 +757,15 @@ high/index.m3u8
       );
       expect(parsed.map((p) => p.name).toList(), ['wsym3u8', 'feifan']);
       expect(parsed.first.hasDirectEpisodes, isTrue);
+
+      // 非 HTTP 私有加密串线路（如 NSYS-... / PAN1-... / JP-...）自动过滤
+      final encryptedOnly = parsePlaySources(
+        playUrl:
+            '1\$NSYS-H7B3rzX6==|fcfeac\$\$\$第1集\$PAN1-V2YvRmZRCVLy\$\$\$1\$JP-49919544',
+        playFrom: 'NSYS\$\$\$PAN1\$\$\$JP',
+        playNote: '',
+      );
+      expect(encryptedOnly, isEmpty);
     });
 
     test('视频源多维评分融合日常观影真实起播速度，且人工评级优先级最高并受低分禁用保护', () {

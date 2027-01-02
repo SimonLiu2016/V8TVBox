@@ -821,23 +821,38 @@ class AppState extends ChangeNotifier {
           try {
             final res = await client.getList(s, page: 1);
             sw.stop();
-            final latency = sw.elapsedMilliseconds;
-            final nextAvg = (prev != null && prev.avgLatencyMs > 0)
-                ? ((prev.avgLatencyMs + latency) ~/ 2)
-                : latency;
-            if (catalogDb.isOpen) {
-              await catalogDb.upsertSyncState(
-                SourceSyncState(
-                  sourceId: s.id,
-                  lastPage: prev?.lastPage ?? 1,
-                  totalPages: res.pageCount > 0
-                      ? res.pageCount
-                      : (prev?.totalPages ?? 0),
-                  lastSyncAt: DateTime.now().millisecondsSinceEpoch,
-                  avgLatencyMs: nextAvg,
-                  failCount: 0,
-                ),
-              );
+            if (res.hasError || (res.items.isNotEmpty && !res.hasPlayableUrls)) {
+              if (catalogDb.isOpen) {
+                await catalogDb.upsertSyncState(
+                  SourceSyncState(
+                    sourceId: s.id,
+                    lastPage: prev?.lastPage ?? 0,
+                    totalPages: prev?.totalPages ?? 0,
+                    lastSyncAt: DateTime.now().millisecondsSinceEpoch,
+                    avgLatencyMs: prev?.avgLatencyMs ?? 0,
+                    failCount: (prev?.failCount ?? 0) + 3,
+                  ),
+                );
+              }
+            } else {
+              final latency = sw.elapsedMilliseconds;
+              final nextAvg = (prev != null && prev.avgLatencyMs > 0)
+                  ? ((prev.avgLatencyMs + latency) ~/ 2)
+                  : latency;
+              if (catalogDb.isOpen) {
+                await catalogDb.upsertSyncState(
+                  SourceSyncState(
+                    sourceId: s.id,
+                    lastPage: prev?.lastPage ?? 1,
+                    totalPages: res.pageCount > 0
+                        ? res.pageCount
+                        : (prev?.totalPages ?? 0),
+                    lastSyncAt: DateTime.now().millisecondsSinceEpoch,
+                    avgLatencyMs: nextAvg,
+                    failCount: 0,
+                  ),
+                );
+              }
             }
           } catch (_) {
             sw.stop();
