@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+
+import 'window_service.dart';
 
 /// 本地海报持久化缓存与多源 Fallback 调度服务：
 /// - 将加载成功的海报落盘至 `ApplicationSupport/V8TV/posters/`，二次展示 0ms 秒出图
@@ -17,9 +20,14 @@ class PosterCacheService extends ChangeNotifier {
   static const int targetBytes = 240 * 1024 * 1024; // 240 MB
 
   final Dio _dio;
+  final bool _customDio;
+  Dio? _proxyDio;
+  String? _cachedSystemProxy;
+  bool _proxyChecked = false;
   Directory? _cacheDir;
   final Map<String, Future<File?>> _inFlight = {};
   final Map<String, int> _hostFailures = {};
+  final Set<String> _proxyPreferredHosts = {};
   int _writesSincePrune = 0;
 
   int _cachedCount = 0;
@@ -30,29 +38,61 @@ class PosterCacheService extends ChangeNotifier {
   int get cachedBytes => _cachedBytes;
   bool get prewarming => _prewarming;
 
+  static Dio _createPosterDio({String? proxy}) {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 8),
+        headers: const {
+          'User-Agent':
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+              'AppleWebKit/537.36 (KHTML, like Gecko) '
+              'Chrome/126.0 Safari/537.36',
+          'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        },
+        responseType: ResponseType.bytes,
+      ),
+    );
+    dio.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () {
+        final client = HttpClient();
+        client.badCertificateCallback = (_, __, ___) => true;
+        if (proxy != null && proxy.isNotEmpty) {
+          client.findProxy = (_) => 'PROXY $proxy; DIRECT';
+        }
+        return client;
+      },
+    );
+    return dio;
+  }
+
   PosterCacheService._({Dio? dio})
-    : _dio =
-          dio ??
-          Dio(
-            BaseOptions(
-              connectTimeout: const Duration(seconds: 6),
-              receiveTimeout: const Duration(seconds: 8),
-              headers: const {
-                'User-Agent':
-                    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
-                    'AppleWebKit/537.36 (KHTML, like Gecko) '
-                    'Chrome/126.0 Safari/537.36',
-                'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-              },
-              responseType: ResponseType.bytes,
-            ),
-          );
+    : _customDio = dio != null,
+      _dio = dio ?? _createPosterDio();
 
   /// 仅供单元测试构造独立实例。
   @visibleForTesting
   PosterCacheService.forTest({Dio? dio, Directory? cacheDir})
-    : _cacheDir = cacheDir,
+    : _customDio = true,
+      _cacheDir = cacheDir,
       _dio = dio ?? Dio();
+
+  Future<Dio?> _getProxyDio() async {
+    if (_customDio) return null;
+    if (_proxyDio != null) return _proxyDio;
+    if (!_proxyChecked) {
+      _proxyChecked = true;
+      try {
+        _cachedSystemProxy = await WindowService.getSystemProxy();
+      } catch (_) {
+        _cachedSystemProxy = null;
+      }
+    }
+    final pxy = _cachedSystemProxy;
+    if (pxy == null || pxy.isEmpty) return null;
+    _proxyDio = _createPosterDio(proxy: pxy);
+    return _proxyDio;
+  }
 
   Future<void> init({Directory? customDir}) async {
     if (_cacheDir != null) return;
@@ -185,28 +225,55 @@ class PosterCacheService extends ChangeNotifier {
     return future;
   }
 
-  Future<File?> _downloadSingle(String url) async {
-    final dir = _cacheDir;
-    if (dir == null) return null;
-
+  Future<List<int>?> _fetchImageBytes(Dio client, String url) async {
     try {
-      final resp = await _dio.get<List<int>>(
+      final resp = await client.get<List<int>>(
         url,
         options: Options(responseType: ResponseType.bytes),
       );
       final bytes = resp.data;
-      if (bytes == null || bytes.length < 256) {
-        recordHostFailure(url);
-        return null;
-      }
+      if (bytes == null || bytes.length < 256) return null;
       // 简单校验不是 HTML 错误页
       if (bytes.length > 10 &&
           bytes[0] == 0x3C &&
           (bytes[1] == 0x21 || bytes[1] == 0x68 || bytes[1] == 0x48)) {
-        recordHostFailure(url);
         return null;
       }
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
 
+  Future<File?> _downloadSingle(String url) async {
+    final dir = _cacheDir;
+    if (dir == null) return null;
+
+    final host = Uri.tryParse(url)?.host ?? '';
+    final preferProxy = host.isNotEmpty && _proxyPreferredHosts.contains(host);
+    final proxyDio = await _getProxyDio();
+
+    List<int>? bytes;
+    if (preferProxy && proxyDio != null) {
+      bytes = await _fetchImageBytes(proxyDio, url);
+      bytes ??= await _fetchImageBytes(_dio, url);
+    } else {
+      bytes = await _fetchImageBytes(_dio, url);
+      if (bytes == null && proxyDio != null) {
+        bytes = await _fetchImageBytes(proxyDio, url);
+        if (bytes != null && host.isNotEmpty) {
+          // 记住该图床需要走系统代理，后续同域名数百张海报直接走代理秒出图
+          _proxyPreferredHosts.add(host);
+        }
+      }
+    }
+
+    if (bytes == null) {
+      recordHostFailure(url);
+      return null;
+    }
+
+    try {
       final target = File(p.join(dir.path, _fileNameForUrl(url)));
       final tmp = File('${target.path}.tmp');
       await tmp.writeAsBytes(bytes, flush: true);

@@ -120,7 +120,11 @@ class MaccmsClient {
     }
     try {
       final json = await _getJson(source, query);
-      final items = _parseVideoList(json, sourceId: source.id);
+      final items = _parseVideoList(
+        json,
+        sourceId: source.id,
+        sourceApi: source.api,
+      );
       final raw = json['class'];
       final categories = raw is List
           ? raw
@@ -177,7 +181,11 @@ class MaccmsClient {
     };
     try {
       final json = await _getJson(source, query);
-      final items = _parseVideoList(json, sourceId: source.id);
+      final items = _parseVideoList(
+        json,
+        sourceId: source.id,
+        sourceApi: source.api,
+      );
       return SourceListResult(
         items: items,
         page: _asInt(json['page']) ?? page,
@@ -305,12 +313,30 @@ class MaccmsClient {
   List<VideoItem> _parseVideoList(
     Map<String, dynamic> json, {
     String sourceId = '',
+    String sourceApi = '',
   }) {
     final raw = json['list'];
     if (raw is! List) return const [];
+    final baseUri = sourceApi.isNotEmpty ? Uri.tryParse(sourceApi) : null;
     return raw
         .whereType<Map<String, dynamic>>()
-        .map((e) => VideoItem.fromListJson(e, sourceId: sourceId))
+        .map((e) {
+          final pic = (e['vod_pic'] ?? '').toString().trim();
+          if (baseUri != null &&
+              pic.isNotEmpty &&
+              !pic.startsWith('http://') &&
+              !pic.startsWith('https://') &&
+              !pic.startsWith('//')) {
+            final resolved = baseUri
+                .resolve(pic.startsWith('/') ? pic : '/$pic')
+                .toString();
+            return VideoItem.fromListJson(
+              {...e, 'vod_pic': resolved},
+              sourceId: sourceId,
+            );
+          }
+          return VideoItem.fromListJson(e, sourceId: sourceId);
+        })
         .where((v) => v.title.isNotEmpty)
         .toList();
   }
