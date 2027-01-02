@@ -9,11 +9,14 @@ import 'package:tvbox/data/maccms_client.dart';
 import 'package:tvbox/models/models.dart';
 import 'package:tvbox/services/adult_classifier.dart';
 import 'package:tvbox/services/ai_tagging_service.dart';
+import 'package:tvbox/services/catalog_db.dart';
 import 'package:tvbox/services/config_service.dart';
 import 'package:tvbox/services/download_service.dart';
+import 'package:tvbox/services/hls_proxy_service.dart';
 import 'package:tvbox/services/player_window_service.dart';
 import 'package:tvbox/services/poster_cache_service.dart';
 import 'package:tvbox/services/source_aggregator.dart';
+import 'package:tvbox/services/source_rating_service.dart';
 import 'package:tvbox/services/source_sync_service.dart';
 import 'package:tvbox/state/playback_store.dart';
 
@@ -711,6 +714,214 @@ high/index.m3u8
         year: '2025',
       );
       expect(fallbackTags, ['动作片', '香港', '2025年']);
+    });
+
+    test('SearchFilter 支持 aiTag 匹配且题材筛选同步命中 aiTags', () {
+      const item = VideoItem(
+        id: 101,
+        title: '隐秘的角落',
+        typeId: 2,
+        typeName: '国产剧',
+        poster: '',
+        remarks: '全12集',
+        year: '2020',
+        area: '中国大陆',
+        rating: '8.9',
+        sourceId: 'ffzy',
+        aiTags: ['悬疑烧脑', '犯罪', '家庭'],
+      );
+      expect(const SearchFilter(aiTag: '悬疑').matches(item), isTrue);
+      expect(const SearchFilter(aiTag: '甜宠').matches(item), isFalse);
+      // 原始 typeName 是「国产剧」，但 aiTags 含「悬疑烧脑」，题材选「悬疑」也应命中
+      expect(const SearchFilter(genre: '悬疑').matches(item), isTrue);
+    });
+
+    test('aggregateAiTagCounts 按去重影片计数并降序返回 Top N', () {
+      final top = aggregateAiTagCounts(
+        const ['悬疑,犯罪,悬疑', '悬疑,家庭', '甜宠,都市', '犯罪,动作'],
+        limit: 3,
+      );
+      expect(top.map((e) => e.tag).toList(), ['悬疑', '犯罪', '动作']);
+      expect(top.first.count, 2);
+    });
+
+    test('parsePlaySources 自动过滤官采网页线路并将 .m3u8 直链置顶', () {
+      final parsed = parsePlaySources(
+        playUrl:
+            '原声版\$https://v.qq.com/x/cover/abc.html'
+            '\$\$\$HD\$https://share.example.com/share/12345'
+            '\$\$\$HD\$https://v15.wsyzym3u8.com/video/index.m3u8'
+            '\$\$\$正片\$https://www.iqiyi.com/v_12345.html',
+        playFrom: 'qq\$\$\$feifan\$\$\$wsym3u8\$\$\$qiyi',
+        playNote: '',
+      );
+      expect(parsed.map((p) => p.name).toList(), ['wsym3u8', 'feifan']);
+      expect(parsed.first.hasDirectEpisodes, isTrue);
+
+      // 非 HTTP 私有加密串线路（如 NSYS-... / PAN1-... / JP-...）自动过滤
+      final encryptedOnly = parsePlaySources(
+        playUrl:
+            '1\$NSYS-H7B3rzX6==|fcfeac\$\$\$第1集\$PAN1-V2YvRmZRCVLy\$\$\$1\$JP-49919544',
+        playFrom: 'NSYS\$\$\$PAN1\$\$\$JP',
+        playNote: '',
+      );
+      expect(encryptedOnly, isEmpty);
+    });
+
+    test('视频源多维评分融合日常观影真实起播速度，且人工评级优先级最高并受低分禁用保护', () {
+      final fastPlayed = computeSourceScore(
+        sourceId: 'fast',
+        telemetry: const SourcePlaybackTelemetry(
+          avgFirstFrameMs: 900,
+          playSuccessCount: 5,
+          playFailCount: 0,
+        ),
+        stats: const SourceVideoStats(
+          videoCount: 1200,
+          hdCount: 450,
+          totalPages: 500,
+          avgLatencyMs: 280,
+        ),
+      );
+      final slowFailed = computeSourceScore(
+        sourceId: 'slow',
+        telemetry: const SourcePlaybackTelemetry(
+          avgFirstFrameMs: 9500,
+          playSuccessCount: 1,
+          playFailCount: 4,
+          bufferEvents: 8,
+        ),
+        stats: const SourceVideoStats(
+          videoCount: 100,
+          hdCount: 5,
+          totalPages: 20,
+          avgLatencyMs: 3200,
+          failCount: 3,
+        ),
+      );
+      final manualPinned = computeSourceScore(
+        sourceId: 'manual',
+        manual: const SourceManualRating(stars: 5, pinned: true),
+        stats: const SourceVideoStats(videoCount: 10, failCount: 2),
+      );
+
+      expect(fastPlayed.effectiveScore, greaterThan(85));
+      expect(slowFailed.effectiveScore, lessThan(45));
+      expect(manualPinned.effectiveScore, 100);
+
+      final sources = [
+        const Source(id: 'slow', name: '慢源', api: 'https://slow', priority: 1),
+        const Source(id: 'fast', name: '快源', api: 'https://fast', priority: 2),
+        const Source(
+          id: 'manual',
+          name: '人工源',
+          api: 'https://manual',
+          priority: 3,
+        ),
+      ];
+      final scoreMap = {
+        'fast': fastPlayed,
+        'slow': slowFailed,
+        'manual': manualPinned,
+      };
+
+      final sorted = List<Source>.from(sources)
+        ..sort(
+          (a, b) =>
+              compareSourcesByMode(a, b, scoreMap, SourceSortMode.composite),
+        );
+      expect(sorted.map((s) => s.id).toList(), ['manual', 'fast', 'slow']);
+
+      // 低于 60 分批量禁用：只命中 slow，不会误伤人工置顶/评过分的源
+      final toDisable = findLowScoreSources(
+        sources: sources,
+        scores: scoreMap,
+        threshold: 60,
+      );
+      expect(toDisable.map((s) => s.id).toList(), ['slow']);
+    });
+
+    test('HlsProxyService 正确重写 m3u8 分片与 AES-128 密钥地址并支持本地环回并发服务', () async {
+      const m3u8 = '''
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-KEY:METHOD=AES-128,URI="keys/enc.key"
+#EXTINF:5.0,
+seg0.ts
+#EXTINF:5.0,
+/abs/seg1.ts
+#EXT-X-ENDLIST
+''';
+      final rewritten = rewriteM3u8ForLocalProxy(
+        m3u8Text: m3u8,
+        baseUrl: 'https://cdn.example/live/index.m3u8',
+        streamId: 's1',
+        port: 12345,
+      );
+      expect(rewritten.keyUrls, ['https://cdn.example/live/keys/enc.key']);
+      expect(rewritten.segmentUrls, [
+        'https://cdn.example/live/seg0.ts',
+        'https://cdn.example/abs/seg1.ts',
+      ]);
+      expect(
+        rewritten.rewrittenM3u8,
+        contains('URI="http://127.0.0.1:12345/k/s1/0"'),
+      );
+      expect(
+        rewritten.rewrittenM3u8,
+        contains('http://127.0.0.1:12345/s/s1/0'),
+      );
+      expect(
+        rewritten.rewrittenM3u8,
+        contains('http://127.0.0.1:12345/s/s1/1'),
+      );
+
+      // 端到端测试本地环回代理服务（假上游返回 m3u8 + 分片字节）
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeAdapter({
+        'cdn.example': utf8.encode(m3u8),
+      }, {});
+      final proxy = HlsProxyService(dio: dio);
+      addTearDown(proxy.dispose);
+      final wrapped = await proxy.wrapUrl('https://cdn.example/live/index.m3u8');
+      expect(wrapped, startsWith('http://127.0.0.1:'));
+      expect(wrapped, endsWith('/index.m3u8'));
+      // 非 m3u8 URL 保持原样透明直连
+      expect(
+        await proxy.wrapUrl('https://cdn.example/movie.mp4'),
+        'https://cdn.example/movie.mp4',
+      );
+    });
+
+    test('MaccmsClient.probeStreamUrl 区分有效 #EXTM3U 流与失效死链', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeAdapter(
+        {
+          'ok.cdn': utf8.encode('#EXTM3U\n#EXTINF:5,\nseg0.ts\n'),
+          'bad.cdn': utf8.encode('<html>404 Not Found</html>'),
+        },
+        {'down.cdn'},
+      );
+      final client = MaccmsClient(dio: dio);
+      final okRes = await client.probeStreamUrl('https://ok.cdn/v/index.m3u8');
+      expect(okRes.ok, isTrue);
+
+      final badBody = await client.probeStreamUrl(
+        'https://bad.cdn/v/index.m3u8',
+      );
+      expect(badBody.ok, isFalse);
+
+      final downRes = await client.probeStreamUrl(
+        'https://down.cdn/v/index.m3u8',
+      );
+      expect(downRes.ok, isFalse);
+    });
+
+    test('normalizeManualTagList 支持中英文逗号/空格拆分、去 # 前缀与去重', () {
+      expect(
+        normalizeManualTagList(const ['#成人, 限制级', '伦理、成人', '  #悬疑 烧脑  ']),
+        ['成人', '限制级', '伦理', '悬疑', '烧脑'],
+      );
     });
   });
 }

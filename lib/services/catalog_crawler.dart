@@ -177,8 +177,8 @@ class CatalogCrawler extends ChangeNotifier {
       final res = await client.getList(src, page: pg);
       sw.stop();
 
-      if (res.hasError || res.items.isEmpty) {
-        failCount++;
+      if (res.hasError || res.items.isEmpty || !res.hasPlayableUrls) {
+        failCount = !res.hasPlayableUrls ? (failCount + 3) : (failCount + 1);
         await db.upsertSyncState(
           SourceSyncState(
             sourceId: src.id,

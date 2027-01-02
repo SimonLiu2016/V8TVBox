@@ -50,6 +50,18 @@ class PlayUrlResolver {
     if (episode.isDirect) {
       return ResolvedPlayable(url: episode.url);
     }
+    if (!episode.isHttpUrl) {
+      return const ResolvedPlayable(
+        url: '',
+        error: '该线路为私有加密格式，无法直接播放，请切换其他线路',
+      );
+    }
+    if (episode.isOfficialWebPage) {
+      return const ResolvedPlayable(
+        url: '',
+        error: '该线路为视频网站官采网页，无法直接播放，请切换其他线路',
+      );
+    }
     try {
       final url = await _probe(episode.url);
       if (url != null) {
@@ -132,13 +144,42 @@ abstract interface class PlaybackControls {
   Future<void> setRate(double r);
 }
 
-/// 播放器控制器封装：Player + VideoController。
+/// 播放器控制器封装：Player + VideoController（内建 libmpv 大内存缓冲与网络断流自动重连）。
 class PlayerController implements PlaybackControls {
   final Player player;
   late final VideoController controller;
 
-  PlayerController() : player = Player() {
+  PlayerController()
+    : player = Player(
+        configuration: const PlayerConfiguration(
+          bufferSize: 128 * 1024 * 1024, // 128MB 内存解码缓冲
+        ),
+      ) {
     controller = VideoController(player);
+    _configureMpvBuffering();
+  }
+
+  /// 为 libmpv 配置大缓冲与 FFmpeg HTTP 断流自动重连，降低第三方源抖动卡顿。
+  void _configureMpvBuffering() {
+    final p = player.platform;
+    if (p is! NativePlayer) return;
+    const props = <String, String>{
+      'cache': 'yes',
+      'cache-secs': '120',
+      'demuxer-max-bytes': '150MiB',
+      'demuxer-max-back-bytes': '50MiB',
+      'demuxer-readahead-secs': '60',
+      'network-timeout': '15',
+      'demuxer-lavf-o':
+          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
+      'user-agent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) '
+          'Chrome/126.0 Safari/537.36',
+    };
+    for (final entry in props.entries) {
+      unawaited(p.setProperty(entry.key, entry.value).catchError((_) {}));
+    }
   }
 
   Future<void> play(
@@ -163,6 +204,8 @@ class PlayerController implements PlaybackControls {
   Stream<bool> get bufferingStream => player.stream.buffering;
 
   Stream<bool> get completedStream => player.stream.completed;
+
+  Stream<String> get errorStream => player.stream.error;
 
   @override
   Future<void> togglePlay() => player.playOrPause();
