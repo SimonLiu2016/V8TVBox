@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-02 22:05",
+  "updatedAt": "2027-01-03 00:06",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1550,6 +1550,13 @@
       "name": "黑料资源(sexml)",
       "api": "https://www.heiliaozyapi.com/api.php/provide/vod/at/sexml/",
       "priority": 223,
+      "enabled": true
+    },
+    {
+      "id": "jianan",
+      "name": "建安资源",
+      "api": "http://154.219.117.232:9981/jacloudapi.php/provide/vod",
+      "priority": 224,
       "enabled": true
     }
   ]
