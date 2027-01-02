@@ -821,7 +821,19 @@ class AppState extends ChangeNotifier {
           try {
             final res = await client.getList(s, page: 1);
             sw.stop();
-            if (res.hasError || (res.items.isNotEmpty && !res.hasPlayableUrls)) {
+            final apiMs = sw.elapsedMilliseconds;
+            var streamOk = true;
+            var streamMs = 0;
+            if (!res.hasError &&
+                res.hasPlayableUrls &&
+                res.samplePlayUrl.isNotEmpty) {
+              final probe = await client.probeStreamUrl(res.samplePlayUrl);
+              streamOk = probe.ok;
+              streamMs = probe.latencyMs;
+            }
+            if (res.hasError ||
+                (res.items.isNotEmpty && !res.hasPlayableUrls) ||
+                !streamOk) {
               if (catalogDb.isOpen) {
                 await catalogDb.upsertSyncState(
                   SourceSyncState(
@@ -835,7 +847,7 @@ class AppState extends ChangeNotifier {
                 );
               }
             } else {
-              final latency = sw.elapsedMilliseconds;
+              final latency = streamMs > 0 ? ((apiMs + streamMs) ~/ 2) : apiMs;
               final nextAvg = (prev != null && prev.avgLatencyMs > 0)
                   ? ((prev.avgLatencyMs + latency) ~/ 2)
                   : latency;
@@ -1044,7 +1056,7 @@ class AppState extends ChangeNotifier {
     await saveSources(_sources);
   }
 
-  /// 测试源有效性，返回 (是否成功, 描述)。
+  /// 测试源有效性（含列表接口 + 真实 `.m3u8` 视频流抽样探活），返回 (是否成功, 描述)。
   Future<(bool, String)> testSource(Source source) async {
     try {
       final sw = Stopwatch()..start();
@@ -1052,6 +1064,19 @@ class AppState extends ChangeNotifier {
       sw.stop();
       if (result.error != null) {
         return (false, result.error!.friendly);
+      }
+      if (result.items.isNotEmpty && !result.hasPlayableUrls) {
+        return (false, '不可播（仅含私有加密串或官采网页）');
+      }
+      if (result.samplePlayUrl.isNotEmpty) {
+        final probe = await client.probeStreamUrl(result.samplePlayUrl);
+        if (!probe.ok) {
+          return (false, '列表通但视频流已失效（${probe.reason}）');
+        }
+        return (
+          true,
+          '可用 · 接口 ${sw.elapsedMilliseconds}ms · 视频流 ${probe.latencyMs}ms · ${result.total} 条',
+        );
       }
       return (true, '可用 · ${sw.elapsedMilliseconds}ms · ${result.total} 条');
     } catch (e) {

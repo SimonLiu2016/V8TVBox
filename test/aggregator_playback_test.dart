@@ -892,5 +892,29 @@ seg0.ts
         'https://cdn.example/movie.mp4',
       );
     });
+
+    test('MaccmsClient.probeStreamUrl 区分有效 #EXTM3U 流与失效死链', () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeAdapter(
+        {
+          'ok.cdn': utf8.encode('#EXTM3U\n#EXTINF:5,\nseg0.ts\n'),
+          'bad.cdn': utf8.encode('<html>404 Not Found</html>'),
+        },
+        {'down.cdn'},
+      );
+      final client = MaccmsClient(dio: dio);
+      final okRes = await client.probeStreamUrl('https://ok.cdn/v/index.m3u8');
+      expect(okRes.ok, isTrue);
+
+      final badBody = await client.probeStreamUrl(
+        'https://bad.cdn/v/index.m3u8',
+      );
+      expect(badBody.ok, isFalse);
+
+      final downRes = await client.probeStreamUrl(
+        'https://down.cdn/v/index.m3u8',
+      );
+      expect(downRes.ok, isFalse);
+    });
   });
 }

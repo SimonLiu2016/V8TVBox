@@ -13,6 +13,7 @@ class SourceListResult {
   final int total;
   final List<Category> categories;
   final bool hasPlayableUrls;
+  final String samplePlayUrl;
   final TvBoxError? error;
 
   const SourceListResult({
@@ -22,6 +23,7 @@ class SourceListResult {
     required this.total,
     required this.categories,
     this.hasPlayableUrls = true,
+    this.samplePlayUrl = '',
     this.error,
   });
 
@@ -126,13 +128,15 @@ class MaccmsClient {
                 .map(Category.fromJson)
                 .toList()
           : const <Category>[];
+      final probeInfo = _inspectPlayableUrls(json);
       return SourceListResult(
         items: items,
         page: _asInt(json['page']) ?? page,
         pageCount: _asInt(json['pagecount']) ?? 1,
         total: _asInt(json['total']) ?? items.length,
         categories: categories,
-        hasPlayableUrls: _detectPlayableUrls(json),
+        hasPlayableUrls: probeInfo.hasPlayable,
+        samplePlayUrl: probeInfo.sampleUrl,
       );
     } on TvBoxError catch (e) {
       return SourceListResult(
@@ -201,20 +205,101 @@ class MaccmsClient {
     return null;
   }
 
-  /// 检查列表样本的 `vod_play_url` 是否包含可播 HTTP 流（拦截整源都是私有加密串或官采网页的假源）。
-  bool _detectPlayableUrls(Map<String, dynamic> json) {
+  /// 对抽样得到的 `.m3u8` / `.mp4` 真实视频流地址做一次轻量探活，
+  /// 识别「列表 API 200 OK，但视频 CDN 已 404 或 DNS 停服」的空壳死链源。
+  Future<({bool ok, int latencyMs, String reason})> probeStreamUrl(
+    String url,
+  ) async {
+    final u = url.trim();
+    if (u.isEmpty) {
+      return (ok: true, latencyMs: 0, reason: '');
+    }
+    final sw = Stopwatch()..start();
+    try {
+      final isM3u8 = u.toLowerCase().contains('.m3u8');
+      if (isM3u8) {
+        final resp = await _dio.get<List<int>>(
+          u,
+          options: Options(
+            sendTimeout: const Duration(seconds: 6),
+            receiveTimeout: const Duration(seconds: 6),
+            responseType: ResponseType.bytes,
+          ),
+        );
+        sw.stop();
+        final bytes = resp.data ?? const <int>[];
+        final head = utf8.decode(
+          bytes.length > 512 ? bytes.sublist(0, 512) : bytes,
+          allowMalformed: true,
+        );
+        if (head.contains('#EXTM3U')) {
+          return (ok: true, latencyMs: sw.elapsedMilliseconds, reason: '视频流可用');
+        }
+        return (
+          ok: false,
+          latencyMs: sw.elapsedMilliseconds,
+          reason: '返回非有效 m3u8 内容',
+        );
+      } else {
+        await _dio.head<void>(
+          u,
+          options: Options(
+            sendTimeout: const Duration(seconds: 6),
+            receiveTimeout: const Duration(seconds: 6),
+          ),
+        );
+        sw.stop();
+        return (ok: true, latencyMs: sw.elapsedMilliseconds, reason: '视频流可用');
+      }
+    } on DioException catch (e) {
+      sw.stop();
+      final code = e.response?.statusCode;
+      if (code != null) {
+        return (ok: false, latencyMs: 0, reason: '视频流 HTTP $code');
+      }
+      return (ok: false, latencyMs: 0, reason: normalizeError(e).friendly);
+    } catch (_) {
+      sw.stop();
+      return (ok: false, latencyMs: 0, reason: '视频流探测失败');
+    }
+  }
+
+  /// 检查列表样本的 `vod_play_url` 是否包含可播 HTTP 流，并抽出首条直链 URL 供真实流探活。
+  ({bool hasPlayable, String sampleUrl}) _inspectPlayableUrls(
+    Map<String, dynamic> json,
+  ) {
     final raw = json['list'];
-    if (raw is! List || raw.isEmpty) return true;
+    if (raw is! List || raw.isEmpty) {
+      return (hasPlayable: true, sampleUrl: '');
+    }
     var checkedWithUrl = 0;
+    var anyPlayable = false;
+    var sampleUrl = '';
     for (final item in raw.whereType<Map<String, dynamic>>().take(6)) {
       final pu = (item['vod_play_url'] ?? '').toString().trim();
       if (pu.isEmpty) continue;
       checkedWithUrl++;
       final pf = (item['vod_play_from'] ?? '').toString();
       final lines = parsePlaySources(playUrl: pu, playFrom: pf, playNote: '');
-      if (lines.isNotEmpty) return true;
+      if (lines.isNotEmpty) {
+        anyPlayable = true;
+        if (sampleUrl.isEmpty) {
+          for (final l in lines) {
+            for (final ep in l.episodes) {
+              if (ep.isDirect) {
+                sampleUrl = ep.url;
+                break;
+              }
+            }
+            if (sampleUrl.isNotEmpty) break;
+          }
+        }
+      }
     }
-    return checkedWithUrl == 0;
+    return (
+      hasPlayable: checkedWithUrl == 0 || anyPlayable,
+      sampleUrl: sampleUrl,
+    );
   }
 
   List<VideoItem> _parseVideoList(
