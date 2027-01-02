@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/models.dart';
 import '../../services/config_service.dart';
+import '../../services/dlna_cast_service.dart';
 import '../../services/hls_proxy_service.dart';
 import '../../services/playback.dart';
 import '../../services/player_window_service.dart';
@@ -80,11 +81,16 @@ class PlayerPageState extends State<PlayerPage> {
   late final PlayerController _pc;
   final PlayUrlResolver _resolver = PlayUrlResolver();
   final HlsProxyService _hlsProxy = HlsProxyService();
+  final DlnaCastService _dlna = DlnaCastService();
   final List<StreamSubscription<dynamic>> _subs = [];
 
   PlaybackStore? _playbackStore;
   Timer? _hideTimer;
   Timer? _startupWatchdog;
+  Timer? _castPollTimer;
+  DlnaDevice? _castDevice;
+  bool _castPlaying = false;
+  String? _lastResolvedDirectUrl;
   final Set<int> _triedSourceIndices = {};
   bool _nextEpPrefetched = false;
 
@@ -362,6 +368,14 @@ class PlayerPageState extends State<PlayerPage> {
         localPath.isNotEmpty &&
         File(localPath).existsSync()) {
       if (mounted) setState(() => _playingLocal = true);
+      _lastResolvedDirectUrl = null;
+      if (_castDevice != null) {
+        await _castCurrentToDevice(
+          _castDevice!,
+          startSeconds: resume ? position.round() : 0,
+        );
+        return;
+      }
       await _pc.play(localPath, resume: resume, position: position);
       if (!mounted || _shuttingDown || gen != _playGeneration) return;
       setState(() {
@@ -394,6 +408,16 @@ class PlayerPageState extends State<PlayerPage> {
         _loading = false;
         _error = resolved.error;
       });
+      return;
+    }
+    _lastResolvedDirectUrl = resolved.url;
+
+    // 若当前处于电视投屏模式，直接将新剧集推送到电视
+    if (_castDevice != null) {
+      await _castCurrentToDevice(
+        _castDevice!,
+        startSeconds: resume ? position.round() : 0,
+      );
       return;
     }
 
@@ -488,6 +512,7 @@ class PlayerPageState extends State<PlayerPage> {
     _playGeneration++;
     _hideTimer?.cancel();
     _startupWatchdog?.cancel();
+    _castPollTimer?.cancel();
     for (final s in _subs) {
       await s.cancel();
     }
@@ -506,6 +531,10 @@ class PlayerPageState extends State<PlayerPage> {
 
     try {
       await _hlsProxy.dispose();
+    } catch (_) {}
+
+    try {
+      await _dlna.dispose();
     } catch (_) {}
 
     try {
@@ -613,10 +642,12 @@ class PlayerPageState extends State<PlayerPage> {
                 const Center(
                   child: CircularProgressIndicator(color: TVBoxColors.accent),
                 ),
+              // 电视投屏遥控覆盖层
+              if (_castDevice != null) _buildCastingOverlay(),
               // 错误
               if (_error != null) _buildError(),
               // 控制层
-              if (_controlsVisible) _buildControls(),
+              if (_controlsVisible || _castDevice != null) _buildControls(),
               // 选集抽屉
               if (_showDrawer) _buildDrawer(),
             ],
@@ -624,6 +655,467 @@ class PlayerPageState extends State<PlayerPage> {
         ),
       ),
     );
+  }
+
+  Widget _buildCastingOverlay() {
+    final dev = _castDevice!;
+    final hasNextEp = _currentEpIndex + 1 < _currentSource.episodes.length;
+    return Positioned.fill(
+      child: Container(
+        color: Colors.black.withValues(alpha: 0.88),
+        padding: const EdgeInsets.only(bottom: 72),
+        child: Center(
+          child: Container(
+            width: 440,
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: TVBoxColors.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: TVBoxColors.accent.withValues(alpha: 0.55),
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.cast_connected_rounded,
+                  color: TVBoxColors.accent,
+                  size: 42,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '正在投屏至：${dev.name}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${widget.detail.title} · ${_currentEp.name}（${dev.host}）',
+                  style: const TextStyle(
+                    color: TVBoxColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: '快退 15 秒',
+                      icon: const Icon(Icons.replay_10_rounded, size: 28),
+                      color: Colors.white,
+                      onPressed: () => _seekCastBy(-15),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton.icon(
+                      icon: Icon(
+                        _castPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 22,
+                      ),
+                      label: Text(_castPlaying ? '暂停电视' : '继续播放'),
+                      onPressed: _toggleCastPlayPause,
+                    ),
+                    const SizedBox(width: 12),
+                    IconButton(
+                      tooltip: '快进 15 秒',
+                      icon: const Icon(Icons.forward_10_rounded, size: 28),
+                      color: Colors.white,
+                      onPressed: () => _seekCastBy(15),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (hasNextEp)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.skip_next_rounded, size: 17),
+                        label: const Text('投下一集'),
+                        onPressed: () {
+                          setState(() => _currentEpIndex++);
+                          _doPlay();
+                        },
+                      ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.tv_rounded, size: 16),
+                      label: const Text('切换设备'),
+                      onPressed: _showCastDialog,
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      label: const Text('退出投屏'),
+                      onPressed: _exitCasting,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showCastDialog() async {
+    _hideTimer?.cancel();
+    var scanning = true;
+    var devices = <DlnaDevice>[];
+    String? errMsg;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          Future<void> doScan() async {
+            setDlgState(() {
+              scanning = true;
+              errMsg = null;
+            });
+            try {
+              final found = await _dlna.discover();
+              if (!ctx.mounted) return;
+              setDlgState(() {
+                devices = found;
+                scanning = false;
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setDlgState(() {
+                scanning = false;
+                errMsg = '扫描失败：$e';
+              });
+            }
+          }
+
+          if (scanning && devices.isEmpty && errMsg == null) {
+            // 首次打开弹窗自动触发一次局域网扫描
+            Future<void>.microtask(doScan);
+          }
+
+          return AlertDialog(
+            backgroundColor: TVBoxColors.surface,
+            title: Row(
+              children: [
+                const Icon(
+                  Icons.cast_rounded,
+                  color: TVBoxColors.accent,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(child: Text('投屏到电视（DLNA）')),
+                TextButton.icon(
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('重新扫描', style: TextStyle(fontSize: 12)),
+                  onPressed: scanning ? null : doScan,
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 440,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '请确保 Mac 与小米电视、华为智慧屏或安卓投影仪连接在同一 Wi-Fi 局域网下。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: TVBoxColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_castDevice != null) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: TVBoxColors.accent.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '当前投屏：${_castDevice!.name}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _exitCasting();
+                            },
+                            child: const Text('退出投屏'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (scanning)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 28),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: TVBoxColors.accent,
+                            ),
+                            SizedBox(height: 12),
+                            Text(
+                              '正在搜索局域网电视设备（约 3 秒）…',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: TVBoxColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else if (errMsg != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Text(
+                        errMsg!,
+                        style: const TextStyle(color: Colors.redAccent),
+                      ),
+                    )
+                  else if (devices.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 20),
+                      child: Text(
+                        '暂未发现 DLNA 电视设备。\n'
+                        '• 请检查电视已开机且与 Mac 在同一局域网\n'
+                        '• 首次使用请在 macOS 弹窗中允许「本地网络」权限\n'
+                        '• 部分投影仪需先打开内置的「无线投屏 / 乐播投屏」App',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: TVBoxColors.textSecondary,
+                          height: 1.6,
+                        ),
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 240),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: devices.length,
+                        itemBuilder: (_, i) {
+                          final d = devices[i];
+                          final active = _castDevice == d;
+                          return ListTile(
+                            dense: true,
+                            leading: Icon(
+                              Icons.tv_rounded,
+                              color: active
+                                  ? TVBoxColors.accent
+                                  : Colors.white70,
+                            ),
+                            title: Text(d.name),
+                            subtitle: Text(
+                              d.host,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: TVBoxColors.textSecondary,
+                              ),
+                            ),
+                            trailing: active
+                                ? const Text(
+                                    '投屏中',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: TVBoxColors.accent,
+                                    ),
+                                  )
+                                : const Icon(Icons.chevron_right_rounded),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _castCurrentToDevice(
+                                d,
+                                startSeconds: _position.round(),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('关闭'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _castCurrentToDevice(
+    DlnaDevice device, {
+    int startSeconds = 0,
+  }) async {
+    if (!mounted || _shuttingDown) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    String? mediaUrl;
+    final localPath = widget.localPaths[_currentEp.url];
+    if (localPath != null &&
+        localPath.isNotEmpty &&
+        File(localPath).existsSync()) {
+      mediaUrl = await _dlna.exposeLocalFileForLan(localPath);
+      if (mediaUrl == null) {
+        if (mounted) {
+          setState(() => _loading = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('❌ 无法获取本机局域网 IP，离线视频投屏失败')),
+          );
+        }
+        return;
+      }
+    } else {
+      if (_lastResolvedDirectUrl != null &&
+          _lastResolvedDirectUrl!.startsWith('http')) {
+        mediaUrl = _lastResolvedDirectUrl;
+      } else {
+        final resolved = await _resolver.resolve(_currentEp);
+        if (resolved.ok) {
+          mediaUrl = resolved.url;
+          _lastResolvedDirectUrl = resolved.url;
+        }
+      }
+    }
+
+    if (mediaUrl == null || mediaUrl.isEmpty) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('❌ 当前线路无可投屏的直链地址，请先切换线路')),
+        );
+      }
+      return;
+    }
+
+    try {
+      await _dlna.castMedia(
+        device,
+        uri: mediaUrl,
+        title: '${widget.detail.title} ${_currentEp.name}',
+        startSeconds: startSeconds,
+      );
+      // 投屏成功后暂停 Mac 本机播放，避免两边同时出声
+      if (_playing) {
+        await _pc.togglePlay();
+      }
+      _startupWatchdog?.cancel();
+      if (!mounted || _shuttingDown) return;
+      setState(() {
+        _castDevice = device;
+        _castPlaying = true;
+        _loading = false;
+        _controlsVisible = true;
+      });
+      _startCastPolling();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('✅ 已投屏至「${device.name}」')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('❌ 投屏失败（请确认电视在线）：$e')),
+      );
+    }
+  }
+
+  void _startCastPolling() {
+    _castPollTimer?.cancel();
+    _castPollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      final dev = _castDevice;
+      if (dev == null || !mounted || _shuttingDown) return;
+      final info = await _dlna.getPositionInfo(dev);
+      if (info == null || !mounted) return;
+      setState(() {
+        if (info.position.inSeconds > 0) {
+          _position = info.position.inSeconds.toDouble();
+        }
+        if (info.duration.inSeconds > 0) {
+          _duration = info.duration.inSeconds.toDouble();
+        }
+      });
+    });
+  }
+
+  Future<void> _toggleCastPlayPause() async {
+    final dev = _castDevice;
+    if (dev == null) return;
+    try {
+      if (_castPlaying) {
+        await _dlna.pause(dev);
+        if (mounted) setState(() => _castPlaying = false);
+      } else {
+        await _dlna.play(dev);
+        if (mounted) setState(() => _castPlaying = true);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _seekCastBy(int deltaSeconds) async {
+    final dev = _castDevice;
+    if (dev == null) return;
+    final next = (_position + deltaSeconds).clamp(
+      0.0,
+      _duration > 0 ? _duration : double.infinity,
+    );
+    setState(() => _position = next);
+    try {
+      await _dlna.seek(dev, Duration(seconds: next.round()));
+    } catch (_) {}
+  }
+
+  Future<void> _exitCasting() async {
+    final dev = _castDevice;
+    _castPollTimer?.cancel();
+    setState(() {
+      _castDevice = null;
+      _castPlaying = false;
+    });
+    if (dev != null) {
+      try {
+        await _dlna.stop(dev);
+      } catch (_) {}
+    }
+    if (!mounted || _shuttingDown) return;
+    // 退出投屏后恢复 Mac 本机在当前秒数继续播放
+    await _doPlay(resume: _position > 3, position: _position);
   }
 
   Widget _buildError() {
@@ -821,7 +1313,15 @@ class PlayerPageState extends State<PlayerPage> {
                     max: _duration > 0 ? _duration : 1,
                     onChanged: (v) {
                       setState(() => _position = v);
-                      _pc.seek(Duration(seconds: v.round()));
+                      if (_castDevice != null) {
+                        unawaited(
+                          _dlna
+                              .seek(_castDevice!, Duration(seconds: v.round()))
+                              .catchError((_) {}),
+                        );
+                      } else {
+                        _pc.seek(Duration(seconds: v.round()));
+                      }
                       _showControlsTemporarily();
                     },
                     activeColor: TVBoxColors.accent,
@@ -831,11 +1331,19 @@ class PlayerPageState extends State<PlayerPage> {
                 Row(
                   children: [
                     IconButton(
-                      icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
+                      icon: Icon(
+                        (_castDevice != null ? _castPlaying : _playing)
+                            ? Icons.pause
+                            : Icons.play_arrow,
+                      ),
                       color: Colors.white,
                       iconSize: 26,
                       onPressed: () {
-                        _pc.togglePlay();
+                        if (_castDevice != null) {
+                          unawaited(_toggleCastPlayPause());
+                        } else {
+                          _pc.togglePlay();
+                        }
                         _showControlsTemporarily();
                       },
                     ),
@@ -847,6 +1355,15 @@ class PlayerPageState extends State<PlayerPage> {
                       ),
                     ),
                     const Spacer(),
+                    _iconBtn(
+                      _castDevice != null
+                          ? Icons.cast_connected_rounded
+                          : Icons.cast_rounded,
+                      _castDevice != null ? '投屏中' : '投屏',
+                      _showCastDialog,
+                      active: _castDevice != null,
+                      tooltip: '投屏到电视（小米/华为/安卓投影仪 DLNA）',
+                    ),
                     _iconBtn(
                       Icons.speed,
                       '${_rate}x',

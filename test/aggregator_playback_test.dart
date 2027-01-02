@@ -11,6 +11,7 @@ import 'package:tvbox/services/adult_classifier.dart';
 import 'package:tvbox/services/ai_tagging_service.dart';
 import 'package:tvbox/services/catalog_db.dart';
 import 'package:tvbox/services/config_service.dart';
+import 'package:tvbox/services/dlna_cast_service.dart';
 import 'package:tvbox/services/download_service.dart';
 import 'package:tvbox/services/hls_proxy_service.dart';
 import 'package:tvbox/services/player_window_service.dart';
@@ -922,6 +923,42 @@ seg0.ts
         normalizeManualTagList(const ['#成人, 限制级', '伦理、成人', '  #悬疑 烧脑  ']),
         ['成人', '限制级', '伦理', '悬疑', '烧脑'],
       );
+    });
+
+    test('DLNA 设备 XML 解析、DIDL-Lite 元数据构造与时间格式化', () {
+      const xml = '''
+<?xml version="1.0" encoding="utf-8"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <friendlyName>客厅小米电视</friendlyName>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+        <controlURL>/upnp/control/AVTransport1</controlURL>
+      </service>
+    </serviceList>
+  </device>
+</root>
+''';
+      final dev = parseDlnaDeviceXml(xml, 'http://192.168.1.25:49152/desc.xml');
+      expect(dev, isNotNull);
+      expect(dev!.name, '客厅小米电视');
+      expect(dev.host, '192.168.1.25');
+      expect(
+        dev.avTransportControlUrl,
+        'http://192.168.1.25:49152/upnp/control/AVTransport1',
+      );
+
+      final meta = buildDidlLiteMetadata(
+        title: '流浪地球 & 三体',
+        uri: 'https://cdn.example/v/index.m3u8?a=1&b=2',
+      );
+      expect(meta, contains('application/x-mpegURL'));
+      expect(meta, contains('流浪地球 &amp; 三体'));
+      expect(meta, contains('a=1&amp;b=2'));
+
+      expect(formatDlnaTime(const Duration(hours: 1, minutes: 2, seconds: 5)), '01:02:05');
+      expect(parseDlnaTime('01:02:05.500'), const Duration(hours: 1, minutes: 2, seconds: 5));
     });
   });
 }
