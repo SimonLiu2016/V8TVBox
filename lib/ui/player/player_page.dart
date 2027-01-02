@@ -642,11 +642,9 @@ class PlayerPageState extends State<PlayerPage> {
                 const Center(
                   child: CircularProgressIndicator(color: TVBoxColors.accent),
                 ),
-              // 电视投屏遥控覆盖层
-              if (_castDevice != null) _buildCastingOverlay(),
               // 错误
               if (_error != null) _buildError(),
-              // 控制层
+              // 控制层（投屏模式下内置遥控面板，避免透明手势层遮挡点击）
               if (_controlsVisible || _castDevice != null) _buildControls(),
               // 选集抽屉
               if (_showDrawer) _buildDrawer(),
@@ -660,12 +658,10 @@ class PlayerPageState extends State<PlayerPage> {
   Widget _buildCastingOverlay() {
     final dev = _castDevice!;
     final hasNextEp = _currentEpIndex + 1 < _currentSource.episodes.length;
-    return Positioned.fill(
-      child: Container(
-        color: Colors.black.withValues(alpha: 0.88),
-        padding: const EdgeInsets.only(bottom: 72),
-        child: Center(
-          child: Container(
+    return Container(
+      color: Colors.black.withValues(alpha: 0.88),
+      child: Center(
+        child: Container(
             width: 440,
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
@@ -765,8 +761,7 @@ class PlayerPageState extends State<PlayerPage> {
             ),
           ),
         ),
-      ),
-    );
+      );
   }
 
   Future<void> _showCastDialog() async {
@@ -1085,7 +1080,13 @@ class PlayerPageState extends State<PlayerPage> {
         await _dlna.play(dev);
         if (mounted) setState(() => _castPlaying = true);
       }
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('电视端未响应播放/暂停指令：$e')),
+        );
+      }
+    }
   }
 
   Future<void> _seekCastBy(int deltaSeconds) async {
@@ -1098,7 +1099,13 @@ class PlayerPageState extends State<PlayerPage> {
     setState(() => _position = next);
     try {
       await _dlna.seek(dev, Duration(seconds: next.round()));
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('电视端不支持当前进度跳转：$e')),
+        );
+      }
+    }
   }
 
   Future<void> _exitCasting() async {
@@ -1273,14 +1280,16 @@ class PlayerPageState extends State<PlayerPage> {
               ),
             ),
           ),
-          // 中间空白区：点击隐藏控制层、双击切换全屏
+          // 中间区域：投屏时直接承载可交互的遥控面板，常规播放时用于点击隐藏控制层/双击全屏
           Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () => setState(() => _controlsVisible = false),
-              onDoubleTap: _toggleFullscreen,
-              child: const SizedBox.expand(),
-            ),
+            child: _castDevice != null
+                ? _buildCastingOverlay()
+                : GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: () => setState(() => _controlsVisible = false),
+                    onDoubleTap: _toggleFullscreen,
+                    child: const SizedBox.expand(),
+                  ),
           ),
           // 底部控制条
           Container(
