@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-02 18:08",
+  "updatedAt": "2027-01-02 21:11",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1452,6 +1452,27 @@
       "name": "播天资源(seep代理)",
       "api": "https://seep.eu.org/https://www.bt4.cc/api.php/provide/vod",
       "priority": 208,
+      "enabled": true
+    },
+    {
+      "id": "subocj_json",
+      "name": "速播资源(json)",
+      "api": "https://subocj.com/api.php/provide/vod/at/json",
+      "priority": 209,
+      "enabled": true
+    },
+    {
+      "id": "huyaapi_json",
+      "name": "虎牙资源(json)",
+      "api": "https://www.huyaapi.com/api.php/provide/vod/at/json",
+      "priority": 210,
+      "enabled": true
+    },
+    {
+      "id": "jyzy_jinyingyun_json",
+      "name": "金鹰资源(jinyingyun/json)",
+      "api": "https://jyzyapi.com/provide/vod/from/jinyingyun/at/json",
+      "priority": 211,
       "enabled": true
     }
   ]
