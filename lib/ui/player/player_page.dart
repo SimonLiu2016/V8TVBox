@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/models.dart';
 import '../../services/config_service.dart';
+import '../../services/hls_proxy_service.dart';
 import '../../services/playback.dart';
 import '../../services/player_window_service.dart';
 import '../../state/playback_store.dart';
@@ -78,10 +79,14 @@ class PlayerPage extends StatefulWidget {
 class PlayerPageState extends State<PlayerPage> {
   late final PlayerController _pc;
   final PlayUrlResolver _resolver = PlayUrlResolver();
+  final HlsProxyService _hlsProxy = HlsProxyService();
   final List<StreamSubscription<dynamic>> _subs = [];
 
   PlaybackStore? _playbackStore;
   Timer? _hideTimer;
+  Timer? _startupWatchdog;
+  final Set<int> _triedSourceIndices = {};
+  bool _nextEpPrefetched = false;
 
   bool _controlsVisible = true;
   bool _loading = true;
@@ -178,6 +183,8 @@ class PlayerPageState extends State<PlayerPage> {
           '${oldWidget.detail.id}:${_currentSource.name}:${_currentEp.url}';
       _playbackStore?.flush(oldKey, _position);
       _syncSelectionFromWidget();
+      _triedSourceIndices.clear();
+      _nextEpPrefetched = false;
       _resumePromptShown = false;
       _position = 0;
       _duration = 0;
@@ -208,12 +215,21 @@ class PlayerPageState extends State<PlayerPage> {
         final pos = d.inMilliseconds / 1000;
         if (!_playingLocal && !_firstFrameRecorded && d.inMilliseconds > 0) {
           _firstFrameRecorded = true;
+          _startupWatchdog?.cancel();
           final elapsed = _playStartMs > 0
               ? DateTime.now().millisecondsSinceEpoch - _playStartMs
               : 0;
           if (elapsed > 0) {
             _recordTelemetry(firstFrameMs: elapsed);
           }
+        }
+        // 第 4 层：播放进度 >= 80% 时后台静默预热下一集播放列表与前 3 个分片
+        if (!_playingLocal &&
+            !_nextEpPrefetched &&
+            _duration > 60 &&
+            pos / _duration >= 0.80) {
+          _nextEpPrefetched = true;
+          unawaited(_prefetchNextEpisode());
         }
         setState(() => _position = pos);
         _playbackStore?.update(_progressKey, pos, _duration);
@@ -238,7 +254,9 @@ class PlayerPageState extends State<PlayerPage> {
             !_firstFrameRecorded &&
             !_playFailureRecorded) {
           _playFailureRecorded = true;
+          _startupWatchdog?.cancel();
           _recordTelemetry(failed: true);
+          unawaited(_tryAutoFailover('当前线路播放失败'));
         }
       }),
     );
@@ -355,6 +373,9 @@ class PlayerPageState extends State<PlayerPage> {
     }
 
     if (mounted) setState(() => _playingLocal = false);
+    _startupWatchdog?.cancel();
+    _triedSourceIndices.add(_sourceIndex);
+    _nextEpPrefetched = false;
     _playStartMs = DateTime.now().millisecondsSinceEpoch;
     _firstFrameRecorded = false;
     _playFailureRecorded = false;
@@ -363,13 +384,40 @@ class PlayerPageState extends State<PlayerPage> {
     if (!resolved.ok) {
       _playFailureRecorded = true;
       _recordTelemetry(failed: true);
+      final switched = await _tryAutoFailover(
+        '线路「${_currentSource.name}」解析失败',
+        resumePos: resume ? position : _position,
+      );
+      if (switched) return;
+      if (!mounted || _shuttingDown || gen != _playGeneration) return;
       setState(() {
         _loading = false;
         _error = resolved.error;
       });
       return;
     }
-    await _pc.play(resolved.url, resume: resume, position: position);
+
+    // 第 2 层：远程 .m3u8 经本机 127.0.0.1 并发预取代理加速（失败自动透明回退原直链）
+    final playUrl = await _hlsProxy.wrapUrl(resolved.url);
+    if (!mounted || _shuttingDown || gen != _playGeneration) return;
+
+    // 第 3 层：12 秒起播看门狗——超时未出首帧则自动切至下一条候选线路
+    _startupWatchdog = Timer(const Duration(seconds: 12), () {
+      if (!mounted || _shuttingDown || gen != _playGeneration) return;
+      if (_firstFrameRecorded || _playingLocal) return;
+      if (!_playFailureRecorded) {
+        _playFailureRecorded = true;
+        _recordTelemetry(failed: true);
+      }
+      unawaited(
+        _tryAutoFailover(
+          '线路「${_currentSource.name}」起播超时',
+          resumePos: resume ? position : _position,
+        ),
+      );
+    });
+
+    await _pc.play(playUrl, resume: resume, position: position);
     if (!mounted || _shuttingDown || gen != _playGeneration) return;
     setState(() {
       _loading = false;
@@ -378,12 +426,68 @@ class PlayerPageState extends State<PlayerPage> {
     _scheduleAutoHide();
   }
 
-  /// 幂等彻底关闭播放器：取消全部订阅 → 停止解码与发声 → 落盘进度 → 销毁 libmpv。
+  /// 第 3 层：查找下一条未尝试的候选线路并无缝续播当前位置。
+  Future<bool> _tryAutoFailover(String reason, {double resumePos = 0}) async {
+    if (!mounted || _shuttingDown || _sources.length <= 1) return false;
+    int? nextIdx;
+    for (var i = 0; i < _sources.length; i++) {
+      if (!_triedSourceIndices.contains(i) && _sources[i].episodes.isNotEmpty) {
+        nextIdx = i;
+        break;
+      }
+    }
+    if (nextIdx == null) return false;
+
+    final nextSource = _sources[nextIdx];
+    final targetEpIdx = _currentEpIndex.clamp(
+      0,
+      nextSource.episodes.length - 1,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 3),
+          content: Text('$reason，已自动切换至「${nextSource.name}」…'),
+        ),
+      );
+      setState(() {
+        _sourceIndex = nextIdx!;
+        _currentEpIndex = targetEpIdx;
+        _error = null;
+        _loading = true;
+      });
+    }
+    await _pc.stop();
+    if (!mounted || _shuttingDown) return true;
+    await _doPlay(resume: resumePos > 3, position: resumePos);
+    return true;
+  }
+
+  /// 第 4 层：后台预热下一集的播放列表与前 3 个分片进内存 LRU。
+  Future<void> _prefetchNextEpisode() async {
+    final eps = _currentSource.episodes;
+    final nextIdx = _currentEpIndex + 1;
+    if (nextIdx >= eps.length) return;
+    final nextEp = eps[nextIdx];
+    if (widget.localPaths[nextEp.url] != null) return;
+    try {
+      final resolved = await _resolver.resolve(nextEp);
+      if (resolved.ok && !_shuttingDown) {
+        await _hlsProxy.prefetchUrl(resolved.url);
+      }
+    } catch (_) {
+      // 预热失败静默忽略
+    }
+  }
+
+  /// 幂等彻底关闭播放器：取消全部订阅 → 停止解码与发声 → 落盘进度 → 释放本地代理与 libmpv。
   Future<void> _shutdownPlayer() async {
     if (_shuttingDown) return;
     _shuttingDown = true;
     _playGeneration++;
     _hideTimer?.cancel();
+    _startupWatchdog?.cancel();
     for (final s in _subs) {
       await s.cancel();
     }
@@ -399,6 +503,10 @@ class PlayerPageState extends State<PlayerPage> {
         await store.flush(_progressKey, _position);
       } catch (_) {}
     }
+
+    try {
+      await _hlsProxy.dispose();
+    } catch (_) {}
 
     try {
       await _pc.dispose();

@@ -12,6 +12,7 @@ import 'package:tvbox/services/ai_tagging_service.dart';
 import 'package:tvbox/services/catalog_db.dart';
 import 'package:tvbox/services/config_service.dart';
 import 'package:tvbox/services/download_service.dart';
+import 'package:tvbox/services/hls_proxy_service.dart';
 import 'package:tvbox/services/player_window_service.dart';
 import 'package:tvbox/services/poster_cache_service.dart';
 import 'package:tvbox/services/source_aggregator.dart';
@@ -829,6 +830,58 @@ high/index.m3u8
         threshold: 60,
       );
       expect(toDisable.map((s) => s.id).toList(), ['slow']);
+    });
+
+    test('HlsProxyService 正确重写 m3u8 分片与 AES-128 密钥地址并支持本地环回并发服务', () async {
+      const m3u8 = '''
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-KEY:METHOD=AES-128,URI="keys/enc.key"
+#EXTINF:5.0,
+seg0.ts
+#EXTINF:5.0,
+/abs/seg1.ts
+#EXT-X-ENDLIST
+''';
+      final rewritten = rewriteM3u8ForLocalProxy(
+        m3u8Text: m3u8,
+        baseUrl: 'https://cdn.example/live/index.m3u8',
+        streamId: 's1',
+        port: 12345,
+      );
+      expect(rewritten.keyUrls, ['https://cdn.example/live/keys/enc.key']);
+      expect(rewritten.segmentUrls, [
+        'https://cdn.example/live/seg0.ts',
+        'https://cdn.example/abs/seg1.ts',
+      ]);
+      expect(
+        rewritten.rewrittenM3u8,
+        contains('URI="http://127.0.0.1:12345/k/s1/0"'),
+      );
+      expect(
+        rewritten.rewrittenM3u8,
+        contains('http://127.0.0.1:12345/s/s1/0'),
+      );
+      expect(
+        rewritten.rewrittenM3u8,
+        contains('http://127.0.0.1:12345/s/s1/1'),
+      );
+
+      // 端到端测试本地环回代理服务（假上游返回 m3u8 + 分片字节）
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeAdapter({
+        'cdn.example': utf8.encode(m3u8),
+      }, {});
+      final proxy = HlsProxyService(dio: dio);
+      addTearDown(proxy.dispose);
+      final wrapped = await proxy.wrapUrl('https://cdn.example/live/index.m3u8');
+      expect(wrapped, startsWith('http://127.0.0.1:'));
+      expect(wrapped, endsWith('/index.m3u8'));
+      // 非 m3u8 URL 保持原样透明直连
+      expect(
+        await proxy.wrapUrl('https://cdn.example/movie.mp4'),
+        'https://cdn.example/movie.mp4',
+      );
     });
   });
 }
