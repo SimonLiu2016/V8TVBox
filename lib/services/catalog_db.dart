@@ -477,17 +477,12 @@ class CatalogDb {
     return rows.map(_rowToVideoItem).toList();
   }
 
-  /// 本地毫秒级搜索与多维度筛选（自动排除隐藏剧；[excludeAdult] 开启时强制过滤成人内容）。
-  Future<List<VideoItem>> searchLocal(
-    String keyword, {
-    SearchFilter filter = const SearchFilter(),
-    bool excludeAdult = true,
-    int limit = 160,
-  }) async {
-    if (!isOpen) return const [];
-    final q = keyword.trim();
-    if (q.isEmpty && !filter.hasAny) return const [];
-
+  /// 构造本地搜索与筛选的公共 WHERE 条件，供分页查询与精确计数共享。
+  ({String whereSql, List<Object?> args}) _buildSearchWhere(
+    String q, {
+    required SearchFilter filter,
+    required bool excludeAdult,
+  }) {
     final whereParts = <String>[
       'normalized_title NOT IN (SELECT normalized_title FROM hidden_items)',
     ];
@@ -623,6 +618,53 @@ class CatalogDb {
       args.add(filter.minRating);
     }
 
+    return (whereSql: whereParts.join(' AND '), args: args);
+  }
+
+  /// 统计本地检索与筛选命中的真实去重总条数（无 200 条上限）。
+  Future<int> countSearchLocal(
+    String keyword, {
+    SearchFilter filter = const SearchFilter(),
+    bool excludeAdult = true,
+  }) async {
+    if (!isOpen) return 0;
+    final q = keyword.trim();
+    if (q.isEmpty && !filter.hasAny) return 0;
+    final built = _buildSearchWhere(
+      q,
+      filter: filter,
+      excludeAdult: excludeAdult,
+    );
+    final rows = await _requireDb.rawQuery(
+      '''
+      SELECT COUNT(DISTINCT normalized_title) AS c
+      FROM videos
+      WHERE ${built.whereSql}
+      ''',
+      built.args,
+    );
+    return ((rows.first['c'] as num?) ?? 0).toInt();
+  }
+
+  /// 本地毫秒级搜索与多维度筛选（支持 `limit` + `offset` 分页，自动排除隐藏剧；[excludeAdult] 开启时强制过滤成人内容）。
+  Future<List<VideoItem>> searchLocal(
+    String keyword, {
+    SearchFilter filter = const SearchFilter(),
+    bool excludeAdult = true,
+    int limit = 60,
+    int offset = 0,
+  }) async {
+    if (!isOpen) return const [];
+    final q = keyword.trim();
+    if (q.isEmpty && !filter.hasAny) return const [];
+
+    final built = _buildSearchWhere(
+      q,
+      filter: filter,
+      excludeAdult: excludeAdult,
+    );
+    final args = List<Object?>.from(built.args);
+
     final String orderClause;
     if (filter.sortBy == 'rating') {
       orderClause =
@@ -649,12 +691,12 @@ class CatalogDb {
       '''
       SELECT *, GROUP_CONCAT(poster, '||') AS all_posters
       FROM videos
-      WHERE ${whereParts.join(' AND ')}
+      WHERE ${built.whereSql}
       GROUP BY normalized_title
       $orderClause
-      LIMIT ?
+      LIMIT ? OFFSET ?
       ''',
-      [...args, limit],
+      [...args, limit, offset],
     );
     return rows.map(_rowToVideoItem).toList();
   }

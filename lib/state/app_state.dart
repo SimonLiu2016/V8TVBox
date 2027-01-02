@@ -89,8 +89,17 @@ class AppState extends ChangeNotifier {
       _categories.where((c) => c.parentId == parentId).toList();
 
   // 搜索状态
+  static const int _searchPageSize = 60;
   List<VideoItem> _searchResults = [];
   List<VideoItem> get searchResults => _searchResults;
+  int _searchTotal = 0;
+  int get searchTotal => _searchTotal;
+  bool _searchHasMore = false;
+  bool get searchHasMore => _searchHasMore;
+  bool _searchLoadingMore = false;
+  bool get searchLoadingMore => _searchLoadingMore;
+  String _lastLocalSearchKw = '';
+  SearchFilter _lastLocalSearchFilter = const SearchFilter();
   bool _searchLoading = false;
   bool get searchLoading => _searchLoading;
   bool _searchStreaming = false;
@@ -402,19 +411,35 @@ class AppState extends ChangeNotifier {
     if (useLocalIndex && catalogDb.isOpen) {
       _searchLoading = true;
       _searchStreaming = false;
+      _searchTotal = 0;
+      _searchHasMore = false;
+      _searchLoadingMore = false;
+      _lastLocalSearchKw = kw;
+      _lastLocalSearchFilter = filter;
       notifyListeners();
       try {
         final sw = Stopwatch()..start();
-        final local = await catalogDb.searchLocal(
-          kw,
-          filter: filter,
-          excludeAdult: _childProtectionEnabled,
-          limit: 200,
-        );
+        final (total, local) = await (
+          catalogDb.countSearchLocal(
+            kw,
+            filter: filter,
+            excludeAdult: _childProtectionEnabled,
+          ),
+          catalogDb.searchLocal(
+            kw,
+            filter: filter,
+            excludeAdult: _childProtectionEnabled,
+            limit: _searchPageSize,
+            offset: 0,
+          ),
+        ).wait;
         sw.stop();
         _searchResults = local;
-        _searchProgressText =
-            '本地索引命中 ${local.length} 条（耗时 ${sw.elapsedMilliseconds}ms）';
+        _searchTotal = total;
+        _searchHasMore = local.length < total;
+        _searchProgressText = _searchHasMore
+            ? '本地索引共命中 $total 条（已展示 ${local.length} / $total · 耗时 ${sw.elapsedMilliseconds}ms）'
+            : '本地索引共命中 $total 条（耗时 ${sw.elapsedMilliseconds}ms）';
         if (local.isEmpty) {
           _searchError = kw.isNotEmpty
               ? '本地索引未找到「$kw」，可取消勾选「使用本地索引」或点击下方远程搜索'
@@ -428,6 +453,10 @@ class AppState extends ChangeNotifier {
       }
       return;
     }
+
+    _searchTotal = 0;
+    _searchHasMore = false;
+    _searchLoadingMore = false;
 
     // 远程流式检索需要关键词（MacCMS 远程搜索接口必须传 wd）
     if (kw.isEmpty) {
@@ -500,6 +529,34 @@ class AppState extends ChangeNotifier {
     }
     await config.saveSearchHistory(_searchHistory);
     notifyListeners();
+  }
+
+  /// 滚动加载下一页本地索引检索结果（彻底解除 200 条上限）。
+  Future<void> loadMoreSearchResults() async {
+    if (_searchLoadingMore || !_searchHasMore || !catalogDb.isOpen) return;
+    _searchLoadingMore = true;
+    notifyListeners();
+    try {
+      final more = await catalogDb.searchLocal(
+        _lastLocalSearchKw,
+        filter: _lastLocalSearchFilter,
+        excludeAdult: _childProtectionEnabled,
+        limit: _searchPageSize,
+        offset: _searchResults.length,
+      );
+      if (more.isEmpty) {
+        _searchHasMore = false;
+      } else {
+        _searchResults = [..._searchResults, ...more];
+        _searchHasMore = _searchResults.length < _searchTotal;
+      }
+      _searchProgressText = _searchHasMore
+          ? '本地索引共命中 $_searchTotal 条（已展示 ${_searchResults.length} / $_searchTotal）'
+          : '本地索引共命中 $_searchTotal 条（已全部展示）';
+    } finally {
+      _searchLoadingMore = false;
+      notifyListeners();
+    }
   }
 
   void clearSearch() {

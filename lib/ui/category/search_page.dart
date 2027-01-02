@@ -767,26 +767,76 @@ class _SearchPageState extends State<SearchPage> {
         ),
       );
     }
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(36, 8, 36, 36),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 176,
-        mainAxisSpacing: 16,
-        crossAxisSpacing: 16,
-        childAspectRatio: 0.66,
-      ),
-      itemCount: state.searchResults.length,
-      itemBuilder: (_, i) {
-        final v = state.searchResults[i];
-        return PosterCard(
-          item: v,
-          hasUpdate: state.hasUpdate(v),
-          onHide: () => state.hideItem(v),
-          onTap: () => Navigator.of(
-            context,
-          ).push(MaterialPageRoute(builder: (_) => DetailPage(item: v))),
-        );
-      },
+    return Column(
+      children: [
+        Expanded(
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (state.searchHasMore &&
+                  !state.searchLoadingMore &&
+                  n.metrics.extentAfter < 360) {
+                state.loadMoreSearchResults();
+              }
+              return false;
+            },
+            child: GridView.builder(
+              padding: const EdgeInsets.fromLTRB(36, 8, 36, 16),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 176,
+                mainAxisSpacing: 16,
+                crossAxisSpacing: 16,
+                childAspectRatio: 0.66,
+              ),
+              itemCount: state.searchResults.length,
+              itemBuilder: (_, i) {
+                final v = state.searchResults[i];
+                return PosterCard(
+                  item: v,
+                  hasUpdate: state.hasUpdate(v),
+                  onHide: () => state.hideItem(v),
+                  onTap: () => Navigator.of(
+                    context,
+                  ).push(MaterialPageRoute(builder: (_) => DetailPage(item: v))),
+                );
+              },
+            ),
+          ),
+        ),
+        if (state.searchHasMore || state.searchLoadingMore)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12, top: 4),
+            child: state.searchLoadingMore
+                ? const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: TVBoxColors.accent,
+                        ),
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        '正在加载更多…',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: TVBoxColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  )
+                : OutlinedButton.icon(
+                    icon: const Icon(Icons.expand_more_rounded, size: 16),
+                    label: Text(
+                      '加载更多（剩余 ${state.searchTotal - state.searchResults.length} 条）',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onPressed: state.loadMoreSearchResults,
+                  ),
+          ),
+      ],
     );
   }
 }
