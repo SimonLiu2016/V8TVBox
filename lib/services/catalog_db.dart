@@ -404,7 +404,7 @@ class CatalogDb {
           actor = CASE WHEN excluded.actor != '' THEN excluded.actor ELSE videos.actor END,
           director = CASE WHEN excluded.director != '' THEN excluded.director ELSE videos.director END,
           lang = CASE WHEN excluded.lang != '' THEN excluded.lang ELSE videos.lang END,
-          is_adult = MAX(videos.is_adult, excluded.is_adult),
+          is_adult = CASE WHEN videos.ai_tagged = 2 THEN videos.is_adult ELSE MAX(videos.is_adult, excluded.is_adult) END,
           updated_at = excluded.updated_at
         ''',
         [
@@ -782,7 +782,7 @@ class CatalogDb {
       '''
       SELECT normalized_title, title, type_name, area, remarks, ai_tags, is_adult
       FROM videos
-      WHERE ai_tagged = 0 OR (is_adult = 1 AND (ai_tags IS NULL OR ai_tags = ''))
+      WHERE ai_tagged != 2 AND (ai_tagged = 0 OR (is_adult = 1 AND (ai_tags IS NULL OR ai_tags = '')))
       ''',
     );
     final adultTagMap = <String, String>{};
@@ -820,7 +820,7 @@ class CatalogDb {
         SET is_adult = 1,
             ai_tagged = 1,
             ai_tags = CASE WHEN ai_tags IS NULL OR ai_tags = '' THEN ? ELSE ai_tags END
-        WHERE normalized_title = ?
+        WHERE normalized_title = ? AND ai_tagged != 2
         ''',
         [entry.value, entry.key],
       );
@@ -843,7 +843,7 @@ class CatalogDb {
         SET ai_tags = ?,
             ai_tagged = 1,
             is_adult = MAX(is_adult, ?)
-        WHERE normalized_title = ?
+        WHERE normalized_title = ? AND ai_tagged != 2
         ''',
         [tagsStr, r.isAdult ? 1 : 0, r.key],
       );
@@ -851,13 +851,13 @@ class CatalogDb {
     await batch.commit(noResult: true);
   }
 
-  /// 统计 AI 打标进度与成人内容标注数量。
+  /// 统计 AI 打标进度与成人内容标注数量（含人工锁定标注 ai_tagged = 2）。
   Future<({int total, int tagged, int adultCount})> countTaggingStats() async {
     if (!isOpen) return (total: 0, tagged: 0, adultCount: 0);
     final rows = await _requireDb.rawQuery('''
       SELECT
         COUNT(DISTINCT normalized_title) AS total,
-        COUNT(DISTINCT CASE WHEN ai_tagged = 1 THEN normalized_title END) AS tagged,
+        COUNT(DISTINCT CASE WHEN ai_tagged >= 1 THEN normalized_title END) AS tagged,
         COUNT(DISTINCT CASE WHEN is_adult = 1 THEN normalized_title END) AS adult_cnt
       FROM videos
     ''');
@@ -869,10 +869,63 @@ class CatalogDb {
     );
   }
 
-  /// 重置全部 AI 标注状态（保留本地规则成人标注）。
+  /// 读取单部影片在本地索引中的最新标签、成人状态及是否已人工锁定。
+  Future<({List<String> tags, bool isAdult, bool isManual})?> getVideoTagState(
+    String title,
+  ) async {
+    if (!isOpen) return null;
+    final norm = normalizeTitle(title);
+    if (norm.isEmpty) return null;
+    final rows = await _requireDb.rawQuery(
+      '''
+      SELECT ai_tags, is_adult, ai_tagged
+      FROM videos
+      WHERE normalized_title = ?
+      ORDER BY ai_tagged DESC, updated_at DESC
+      LIMIT 1
+      ''',
+      [norm],
+    );
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    final tags = normalizeManualTagList(
+      ((r['ai_tags'] as String?) ?? '').split(','),
+    );
+    return (
+      tags: tags,
+      isAdult: ((r['is_adult'] as num?) ?? 0).toInt() == 1,
+      isManual: ((r['ai_tagged'] as num?) ?? 0).toInt() == 2,
+    );
+  }
+
+  /// 人工编辑单部影片的标签与成人状态（按 normalized_title 跨源同步，并锁定 ai_tagged = 2 防止被覆盖）。
+  Future<int> updateManualVideoTags({
+    required String title,
+    required List<String> tags,
+    required bool isAdult,
+  }) async {
+    if (!isOpen) return 0;
+    final norm = normalizeTitle(title);
+    if (norm.isEmpty) return 0;
+    final cleaned = normalizeManualTagList(tags);
+    return _requireDb.rawUpdate(
+      '''
+      UPDATE videos
+      SET ai_tags = ?,
+          is_adult = ?,
+          ai_tagged = 2
+      WHERE normalized_title = ?
+      ''',
+      [cleaned.join(','), isAdult ? 1 : 0, norm],
+    );
+  }
+
+  /// 重置自动 AI 标注状态（保留 ai_tagged = 2 的人工编辑锁定记录）。
   Future<void> resetAiTags() async {
     if (!isOpen) return;
-    await _requireDb.rawUpdate("UPDATE videos SET ai_tags = '', ai_tagged = 0");
+    await _requireDb.rawUpdate(
+      "UPDATE videos SET ai_tags = '', ai_tagged = 0 WHERE ai_tagged != 2",
+    );
   }
 
   Future<int> countDistinctVideos() async {
@@ -1194,4 +1247,19 @@ List<({String tag, int count})> aggregateAiTagCounts(
       .take(limit)
       .map((e) => (tag: e.key, count: e.value))
       .toList();
+}
+
+/// 清洗人工输入或编辑的标签列表：支持中英文逗号/顿号/空格拆分、去 `#` 前缀与去重。
+List<String> normalizeManualTagList(Iterable<String> rawTags) {
+  final out = <String>[];
+  final seen = <String>{};
+  for (final raw in rawTags) {
+    for (final part in raw.split(RegExp(r'[,，、;\s]+'))) {
+      final cleaned = part.replaceFirst(RegExp(r'^#+'), '').trim();
+      if (cleaned.isNotEmpty && seen.add(cleaned)) {
+        out.add(cleaned);
+      }
+    }
+  }
+  return out;
 }

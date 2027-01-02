@@ -916,6 +916,54 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 人工编辑单部影片的标签与成人状态（跨源同步并锁定不被覆盖），实时联动儿童保护过滤。
+  Future<void> updateManualVideoTags({
+    required String title,
+    required List<String> tags,
+    required bool isAdult,
+  }) async {
+    await catalogDb.updateManualVideoTags(
+      title: title,
+      tags: tags,
+      isAdult: isAdult,
+    );
+    await aiTagging.refreshStats();
+    final norm = normalizeTitle(title);
+    if (isAdult && _childProtectionEnabled) {
+      _searchResults.removeWhere((v) => normalizeTitle(v.title) == norm);
+    } else {
+      final cleaned = normalizeManualTagList(tags);
+      _searchResults = _searchResults
+          .map(
+            (v) => normalizeTitle(v.title) == norm
+                ? VideoItem(
+                    id: v.id,
+                    title: v.title,
+                    typeId: v.typeId,
+                    typeName: v.typeName,
+                    poster: v.poster,
+                    fallbackPosters: v.fallbackPosters,
+                    slidePoster: v.slidePoster,
+                    remarks: v.remarks,
+                    year: v.year,
+                    area: v.area,
+                    rating: v.rating,
+                    sourceId: v.sourceId,
+                    vodTime: v.vodTime,
+                    actor: v.actor,
+                    director: v.director,
+                    lang: v.lang,
+                    isAdult: isAdult,
+                    aiTags: cleaned,
+                  )
+                : v,
+          )
+          .toList();
+    }
+    await _loadHomeFromDb();
+    notifyListeners();
+  }
+
   Future<void> saveAiCapabilityConfig(AiCapabilityConfig cfg) async {
     _aiConfig = cfg;
     await config.saveAiCapabilityConfig(cfg);

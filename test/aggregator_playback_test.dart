@@ -916,5 +916,12 @@ seg0.ts
       );
       expect(downRes.ok, isFalse);
     });
+
+    test('normalizeManualTagList 支持中英文逗号/空格拆分、去 # 前缀与去重', () {
+      expect(
+        normalizeManualTagList(const ['#成人, 限制级', '伦理、成人', '  #悬疑 烧脑  ']),
+        ['成人', '限制级', '伦理', '悬疑', '烧脑'],
+      );
+    });
   });
 }

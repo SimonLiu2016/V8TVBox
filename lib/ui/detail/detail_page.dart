@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/models.dart';
+import '../../services/catalog_db.dart';
 import '../../services/player_window_service.dart';
 import '../../services/window_service.dart';
 import '../../state/app_state.dart';
@@ -26,10 +27,15 @@ class _DetailPageState extends State<DetailPage> {
   bool _loading = true;
   String? _error;
   int _sourceIdx = 0;
+  late List<String> _tags;
+  late bool _isAdult;
+  bool _isManualTag = false;
 
   @override
   void initState() {
     super.initState();
+    _tags = List<String>.from(widget.item.aiTags);
+    _isAdult = widget.item.isAdult;
     _load();
   }
 
@@ -44,6 +50,15 @@ class _DetailPageState extends State<DetailPage> {
       widget.item.title,
       latestRemarks: widget.item.remarks,
     );
+    // 同步本地索引中的最新标签与成人状态（确保人工修改立即可见）
+    final tagState = await state.catalogDb.getVideoTagState(widget.item.title);
+    if (tagState != null && mounted) {
+      setState(() {
+        _tags = tagState.tags;
+        _isAdult = tagState.isAdult;
+        _isManualTag = tagState.isManual;
+      });
+    }
 
     try {
       final aggregated = await state.fetchAggregatedDetail(widget.item);
@@ -261,7 +276,29 @@ class _DetailPageState extends State<DetailPage> {
                         _meta(d.lang),
                         _meta(d.typeName),
                         _meta(d.remarks),
-                        for (final tag in widget.item.aiTags)
+                        if (_isAdult)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent.withValues(alpha: 0.25),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: Colors.redAccent.withValues(alpha: 0.7),
+                              ),
+                            ),
+                            child: const Text(
+                              '18+ 成人',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFFFCA5A5),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        for (final tag in _tags)
                           InkWell(
                             borderRadius: BorderRadius.circular(4),
                             onTap: () => Navigator.of(context).push(
@@ -301,6 +338,41 @@ class _DetailPageState extends State<DetailPage> {
                               ),
                             ),
                           ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(4),
+                          onTap: () => _showEditTagsDialog(context, state, d),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: Colors.white24),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _isManualTag
+                                      ? Icons.edit_rounded
+                                      : Icons.add_rounded,
+                                  size: 13,
+                                  color: Colors.white70,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  _isManualTag ? '编辑标签(已锁定)' : '编辑标签',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 20),
@@ -330,6 +402,32 @@ class _DetailPageState extends State<DetailPage> {
                             ),
                           ),
                           onPressed: _playFirst,
+                        ),
+                        // 快捷标记/取消成人内容按钮
+                        OutlinedButton.icon(
+                          icon: Icon(
+                            _isAdult
+                                ? Icons.no_adult_content_rounded
+                                : Icons.shield_outlined,
+                            size: 18,
+                          ),
+                          label: Text(_isAdult ? '取消成人标记' : '标记为成人'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _isAdult
+                                ? const Color(0xFFFCA5A5)
+                                : Colors.white70,
+                            side: BorderSide(
+                              color: _isAdult
+                                  ? Colors.redAccent
+                                  : Colors.white24,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 13,
+                            ),
+                          ),
+                          onPressed: () =>
+                              _quickToggleAdult(context, state, d),
                         ),
                         // 收藏按钮
                         OutlinedButton.icon(
@@ -640,6 +738,277 @@ class _DetailPageState extends State<DetailPage> {
     final src = d.playSources[_sourceIdx.clamp(0, d.playSources.length - 1)];
     if (src.episodes.isEmpty) return;
     _openPlayer(d, src, src.episodes.first);
+  }
+
+  Future<void> _quickToggleAdult(
+    BuildContext context,
+    AppState state,
+    VideoDetail d,
+  ) async {
+    final nextAdult = !_isAdult;
+    final nextTags = List<String>.from(_tags);
+    if (nextAdult) {
+      if (!nextTags.contains('成人')) nextTags.insert(0, '成人');
+      if (!nextTags.contains('限制级')) nextTags.insert(1, '限制级');
+    } else {
+      nextTags.removeWhere((t) => t == '成人' || t == '限制级');
+    }
+    final title = d.title.isNotEmpty ? d.title : widget.item.title;
+    await state.updateManualVideoTags(
+      title: title,
+      tags: nextTags,
+      isAdult: nextAdult,
+    );
+    if (!context.mounted) return;
+    setState(() {
+      _isAdult = nextAdult;
+      _tags = normalizeManualTagList(nextTags);
+      _isManualTag = true;
+    });
+    if (nextAdult && state.childProtectionEnabled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已标记为成人内容，儿童保护开启时已自动屏蔽')),
+      );
+      Navigator.of(context).maybePop();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(nextAdult ? '已标记为成人内容（人工锁定）' : '已取消成人标记（人工锁定）'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showEditTagsDialog(
+    BuildContext context,
+    AppState state,
+    VideoDetail d,
+  ) async {
+    final inputCtrl = TextEditingController();
+    var workingTags = List<String>.from(_tags);
+    var workingAdult = _isAdult;
+    const presetTags = [
+      '成人',
+      '限制级',
+      '伦理',
+      '悬疑',
+      '科幻',
+      '动作',
+      '喜剧',
+      '爱情',
+      '古装',
+      '甜宠',
+      '犯罪',
+      '治愈',
+      '合家欢',
+      '纪录',
+      '热血',
+    ];
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          void addFromInput() {
+            final added = normalizeManualTagList([inputCtrl.text]);
+            if (added.isEmpty) return;
+            setDlgState(() {
+              for (final t in added) {
+                if (!workingTags.contains(t)) workingTags.add(t);
+                if (t == '成人' || t == '限制级' || t == '伦理') {
+                  workingAdult = true;
+                }
+              }
+              inputCtrl.clear();
+            });
+          }
+
+          return AlertDialog(
+            backgroundColor: TVBoxColors.surface,
+            title: Text('编辑标签 · ${d.title.isNotEmpty ? d.title : widget.item.title}'),
+            content: SizedBox(
+              width: 500,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      activeTrackColor: Colors.redAccent,
+                      title: const Text(
+                        '成人 / 限制级内容',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        '开启后在「儿童保护」模式下将彻底隐藏，且人工锁定不会被 AI 或采集覆盖',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: TVBoxColors.textSecondary,
+                        ),
+                      ),
+                      value: workingAdult,
+                      onChanged: (v) => setDlgState(() {
+                        workingAdult = v;
+                        if (v) {
+                          if (!workingTags.contains('成人')) {
+                            workingTags.insert(0, '成人');
+                          }
+                          if (!workingTags.contains('限制级')) {
+                            workingTags.insert(1, '限制级');
+                          }
+                        } else {
+                          workingTags.removeWhere(
+                            (t) => t == '成人' || t == '限制级',
+                          );
+                        }
+                      }),
+                    ),
+                    const Divider(),
+                    const SizedBox(height: 6),
+                    const Text(
+                      '当前标签（点击 × 删除）：',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: TVBoxColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (workingTags.isEmpty)
+                      const Text(
+                        '暂无标签，可在下方输入或点选常用标签添加',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: TVBoxColors.textSecondary,
+                        ),
+                      )
+                    else
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: workingTags
+                            .map(
+                              (t) => InputChip(
+                                label: Text(
+                                  '# $t',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                onDeleted: () => setDlgState(
+                                  () => workingTags.remove(t),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: inputCtrl,
+                            style: const TextStyle(fontSize: 13),
+                            decoration: const InputDecoration(
+                              labelText: '添加自定义标签（支持逗号/空格分隔多个）',
+                              isDense: true,
+                            ),
+                            onSubmitted: (_) => addFromInput(),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed: addFromInput,
+                          child: const Text('添加'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      '常用快捷标签：',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: TVBoxColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: presetTags
+                          .map(
+                            (t) => FilterChip(
+                              label: Text(
+                                t,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              selected: workingTags.contains(t),
+                              onSelected: (selected) => setDlgState(() {
+                                if (selected) {
+                                  if (!workingTags.contains(t)) {
+                                    workingTags.add(t);
+                                  }
+                                  if (t == '成人' || t == '限制级' || t == '伦理') {
+                                    workingAdult = true;
+                                  }
+                                } else {
+                                  workingTags.remove(t);
+                                }
+                              }),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (inputCtrl.text.trim().isNotEmpty) {
+                    addFromInput();
+                  }
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('保存并锁定'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    inputCtrl.dispose();
+    if (saved != true || !context.mounted) return;
+
+    final title = d.title.isNotEmpty ? d.title : widget.item.title;
+    final cleaned = normalizeManualTagList(workingTags);
+    await state.updateManualVideoTags(
+      title: title,
+      tags: cleaned,
+      isAdult: workingAdult,
+    );
+    if (!context.mounted) return;
+    setState(() {
+      _tags = cleaned;
+      _isAdult = workingAdult;
+      _isManualTag = true;
+    });
+    if (workingAdult && state.childProtectionEnabled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已标记为成人内容，儿童保护开启时已自动屏蔽')),
+      );
+      Navigator.of(context).maybePop();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('✅ 影片标签已保存并人工锁定')),
+      );
+    }
   }
 
   void _openPlayer(VideoDetail d, PlaySource src, Episode ep) {
