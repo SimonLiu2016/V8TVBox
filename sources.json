@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-01 22:06",
+  "updatedAt": "2027-01-02 14:04",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1150,6 +1150,237 @@
       "name": "优质资源库(apijson)",
       "api": "https://api.yyzy-tv.vip/inc/apijson.php",
       "priority": 164,
+      "enabled": true
+    },
+    {
+      "id": "150.109.94.44_1112",
+      "name": "150.109.94.44:1112",
+      "api": "http://150.109.94.44:1112/api.php/provide/vod",
+      "priority": 165,
+      "enabled": true
+    },
+    {
+      "id": "api.11bat.com",
+      "name": "api.11bat.com",
+      "api": "http://api.11bat.com/api.php/provide/vod",
+      "priority": 166,
+      "enabled": true
+    },
+    {
+      "id": "bfzy1.tv",
+      "name": "bfzy1.tv",
+      "api": "http://bfzy1.tv/api.php/provide/vod",
+      "priority": 167,
+      "enabled": true
+    },
+    {
+      "id": "by.bfzyapi.com",
+      "name": "by.bfzyapi.com",
+      "api": "http://by.bfzyapi.com/api.php/provide/vod",
+      "priority": 168,
+      "enabled": true
+    },
+    {
+      "id": "chujia.cc",
+      "name": "chujia.cc",
+      "api": "http://chujia.cc/api.php/provide/vod",
+      "priority": 169,
+      "enabled": true
+    },
+    {
+      "id": "dyttzyw.com",
+      "name": "dyttzyw.com",
+      "api": "http://dyttzyw.com/api.php/provide/vod",
+      "priority": 170,
+      "enabled": true
+    },
+    {
+      "id": "ffzy1.tv",
+      "name": "ffzy1.tv",
+      "api": "http://ffzy1.tv/api.php/provide/vod",
+      "priority": 171,
+      "enabled": true
+    },
+    {
+      "id": "www.madouse.la",
+      "name": "www.madouse.la",
+      "api": "http://www.madouse.la/api.php/provide/vod",
+      "priority": 172,
+      "enabled": true
+    },
+    {
+      "id": "aosikazy8.com",
+      "name": "aosikazy8.com",
+      "api": "https://aosikazy8.com/api.php/provide/vod",
+      "priority": 174,
+      "enabled": true
+    },
+    {
+      "id": "api.maoyanapi.top",
+      "name": "api.maoyanapi.top",
+      "api": "https://api.maoyanapi.top/api.php/provide/vod",
+      "priority": 175,
+      "enabled": true
+    },
+    {
+      "id": "api.xgbbk8.com",
+      "name": "api.xgbbk8.com",
+      "api": "https://api.xgbbk8.com/api.php/provide/vod",
+      "priority": 176,
+      "enabled": true
+    },
+    {
+      "id": "api.xjzyapi.com",
+      "name": "api.xjzyapi.com",
+      "api": "https://api.xjzyapi.com/provide/vod",
+      "priority": 177,
+      "enabled": true
+    },
+    {
+      "id": "apidanaizi.com",
+      "name": "apidanaizi.com",
+      "api": "https://apidanaizi.com/api.php/provide/vod",
+      "priority": 178,
+      "enabled": true
+    },
+    {
+      "id": "apilsbzy1.com",
+      "name": "apilsbzy1.com",
+      "api": "https://apilsbzy1.com/api.php/provide/vod",
+      "priority": 179,
+      "enabled": true
+    },
+    {
+      "id": "app.bfzyapi.com",
+      "name": "app.bfzyapi.com",
+      "api": "https://app.bfzyapi.com/api.php/provide/vod",
+      "priority": 180,
+      "enabled": true
+    },
+    {
+      "id": "beiyong.slapibf.com",
+      "name": "beiyong.slapibf.com",
+      "api": "https://beiyong.slapibf.com/api.php/provide/vod",
+      "priority": 181,
+      "enabled": true
+    },
+    {
+      "id": "caiji.360zy.com",
+      "name": "caiji.360zy.com",
+      "api": "https://caiji.360zy.com/api.php/provide/vod",
+      "priority": 182,
+      "enabled": true
+    },
+    {
+      "id": "cj.lzcaiji.com",
+      "name": "cj.lzcaiji.com",
+      "api": "https://cj.lzcaiji.com/api.php/provide/vod",
+      "priority": 183,
+      "enabled": true
+    },
+    {
+      "id": "ckbh1.xyz",
+      "name": "ckbh1.xyz",
+      "api": "https://ckbh1.xyz/api.php/provide/vod",
+      "priority": 184,
+      "enabled": true
+    },
+    {
+      "id": "hsckzy.vip",
+      "name": "hsckzy.vip",
+      "api": "https://hsckzy.vip/api.php/provide/vod",
+      "priority": 185,
+      "enabled": true
+    },
+    {
+      "id": "hsckzy.xyz",
+      "name": "hsckzy.xyz",
+      "api": "https://hsckzy.xyz/api.php/provide/vod",
+      "priority": 186,
+      "enabled": true
+    },
+    {
+      "id": "ikunzy.vip",
+      "name": "ikunzy.vip",
+      "api": "https://ikunzy.vip/api.php/provide/vod",
+      "priority": 187,
+      "enabled": true
+    },
+    {
+      "id": "jipinvip.com",
+      "name": "jipinvip.com",
+      "api": "https://jipinvip.com/api.php/provide/vod",
+      "priority": 188,
+      "enabled": true
+    },
+    {
+      "id": "json.xingba222.com",
+      "name": "json.xingba222.com",
+      "api": "https://json.xingba222.com/api.php/provide/vod",
+      "priority": 189,
+      "enabled": true
+    },
+    {
+      "id": "lzizy1.com",
+      "name": "lzizy1.com",
+      "api": "https://lzizy1.com/api.php/provide/vod",
+      "priority": 190,
+      "enabled": true
+    },
+    {
+      "id": "shayuzy1.com",
+      "name": "shayuzy1.com",
+      "api": "https://shayuzy1.com/api.php/provide/vod",
+      "priority": 191,
+      "enabled": true
+    },
+    {
+      "id": "vnzyz.com",
+      "name": "vnzyz.com",
+      "api": "https://vnzyz.com/api.php/provide/vod",
+      "priority": 192,
+      "enabled": true
+    },
+    {
+      "id": "www.ckzy1.com",
+      "name": "www.ckzy1.com",
+      "api": "https://www.ckzy1.com/api.php/provide/vod",
+      "priority": 193,
+      "enabled": true
+    },
+    {
+      "id": "www.ikunzy.com",
+      "name": "www.ikunzy.com",
+      "api": "https://www.ikunzy.com/api.php/provide/vod",
+      "priority": 194,
+      "enabled": true
+    },
+    {
+      "id": "www.moduzy.com",
+      "name": "www.moduzy.com",
+      "api": "https://www.moduzy.com/api.php/provide/vod",
+      "priority": 195,
+      "enabled": true
+    },
+    {
+      "id": "xingba111.com",
+      "name": "xingba111.com",
+      "api": "https://xingba111.com/api.php/provide/vod",
+      "priority": 196,
+      "enabled": true
+    },
+    {
+      "id": "xsd.sdzyapi.com",
+      "name": "xsd.sdzyapi.com",
+      "api": "https://xsd.sdzyapi.com/api.php/provide/vod",
+      "priority": 197,
+      "enabled": true
+    },
+    {
+      "id": "zuidazy.co",
+      "name": "zuidazy.co",
+      "api": "https://zuidazy.co/api.php/provide/vod",
+      "priority": 198,
       "enabled": true
     }
   ]
