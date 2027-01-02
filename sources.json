@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-02 21:11",
+  "updatedAt": "2027-01-02 22:05",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1473,6 +1473,90 @@
       "name": "金鹰资源(jinyingyun/json)",
       "api": "https://jyzyapi.com/provide/vod/from/jinyingyun/at/json",
       "priority": 211,
+      "enabled": true
+    },
+    {
+      "id": "1080zyku_apijson_vod",
+      "name": "1080资源库(apijson)",
+      "api": "https://api.1080zyku.com/inc/apijson.php/provide/vod",
+      "priority": 212,
+      "enabled": true
+    },
+    {
+      "id": "91md",
+      "name": "91md资源",
+      "api": "https://91md.me/api.php/provide/vod",
+      "priority": 213,
+      "enabled": true
+    },
+    {
+      "id": "maotaizy_josn",
+      "name": "茅台资源(json)",
+      "api": "https://caiji.maotaizy.cc/api.php/provide/vod/at/josn/",
+      "priority": 214,
+      "enabled": true
+    },
+    {
+      "id": "ikun_ikm3u8_json",
+      "name": "iKun资源(ikm3u8/json)",
+      "api": "https://ikunzyapi.com/api.php/provide/vod/from/ikm3u8/at/json",
+      "priority": 215,
+      "enabled": true
+    },
+    {
+      "id": "dyttzy_dyttm3u8",
+      "name": "电影天堂(dyttm3u8线路)",
+      "api": "http://caiji.dyttzyapi.com/api.php/provide/vod/from/dyttm3u8/at/m3u8",
+      "priority": 216,
+      "enabled": true
+    },
+    {
+      "id": "seep_91md",
+      "name": "91md资源(seep代理)",
+      "api": "https://seep.eu.org/https://91md.me/api.php/provide/vod",
+      "priority": 217,
+      "enabled": true
+    },
+    {
+      "id": "xinlang_josn",
+      "name": "新浪资源(josn)",
+      "api": "https://api.xinlangapi.com/xinlangapi.php/provide/vod/josn",
+      "priority": 218,
+      "enabled": true
+    },
+    {
+      "id": "maotaizy_mtm3u8_josn",
+      "name": "茅台资源(mtm3u8/json)",
+      "api": "https://caiji.maotaizy.cc/api.php/provide/vod/from/mtm3u8/at/josn",
+      "priority": 219,
+      "enabled": true
+    },
+    {
+      "id": "hongniuzy2_josn",
+      "name": "红牛资源(josn)",
+      "api": "https://www.hongniuzy2.com/api.php/provide/vod/at/josn",
+      "priority": 220,
+      "enabled": true
+    },
+    {
+      "id": "hongniuzy2_hnm3u8_josn",
+      "name": "红牛资源(hnm3u8/josn)",
+      "api": "https://www.hongniuzy2.com/api.php/provide/vod/from/hnm3u8/at/josn",
+      "priority": 221,
+      "enabled": true
+    },
+    {
+      "id": "lzi_lzm3u8_m3u8",
+      "name": "量子资源(lzm3u8线路)",
+      "api": "https://cj.lziapi.com/api.php/provide/vod/from/lzm3u8/at/m3u8",
+      "priority": 222,
+      "enabled": true
+    },
+    {
+      "id": "heiliaozyapi_sexml",
+      "name": "黑料资源(sexml)",
+      "api": "https://www.heiliaozyapi.com/api.php/provide/vod/at/sexml/",
+      "priority": 223,
       "enabled": true
     }
   ]
