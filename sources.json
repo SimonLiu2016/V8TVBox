@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-02 16:06",
+  "updatedAt": "2027-01-02 18:08",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1424,6 +1424,34 @@
       "name": "淘片资源(cjapi)",
       "api": "https://taopianapi.com/cjapi/mc/vod/json.html",
       "priority": 204,
+      "enabled": true
+    },
+    {
+      "id": "yparse",
+      "name": "步步高(yparse)",
+      "api": "https://api.yparse.com/api/json",
+      "priority": 205,
+      "enabled": true
+    },
+    {
+      "id": "seep_ikun",
+      "name": "iKun资源(seep代理)",
+      "api": "https://seep.eu.org/https://ikunzyapi.com/api.php/provide/vod",
+      "priority": 206,
+      "enabled": true
+    },
+    {
+      "id": "seep_fqzy",
+      "name": "番茄资源(seep代理)",
+      "api": "https://seep.eu.org/https://fqzy.me/api.php/provide/vod",
+      "priority": 207,
+      "enabled": true
+    },
+    {
+      "id": "seep_bt4",
+      "name": "播天资源(seep代理)",
+      "api": "https://seep.eu.org/https://www.bt4.cc/api.php/provide/vod",
+      "priority": 208,
       "enabled": true
     }
   ]
