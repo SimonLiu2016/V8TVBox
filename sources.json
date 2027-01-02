@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-02 15:04",
+  "updatedAt": "2027-01-02 16:06",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1395,6 +1395,35 @@
       "name": "非凡资源(ffm3u8线路)",
       "api": "http://www.ffzy.tv/api.php/provide/vod/form/ffm3u8",
       "priority": 200,
+      "enabled": true
+    },
+    {
+      "id": "www.iqiyizyapi.com",
+      "name": "爱奇艺(www)",
+      "api": "https://www.iqiyizyapi.com/api.php/provide/vod",
+      "priority": 201,
+      "enabled": true,
+      "remark": "间歇性重置连接，可重试"
+    },
+    {
+      "id": "huyaapi_hym3u8",
+      "name": "虎牙资源(hym3u8线路)",
+      "api": "https://www.huyaapi.com/api.php/provide/vod/from/hym3u8/",
+      "priority": 202,
+      "enabled": true
+    },
+    {
+      "id": "hhzyapi_json",
+      "name": "豪华资源(json)",
+      "api": "https://hhzyapi.com/api.php/provide/vod/at/json",
+      "priority": 203,
+      "enabled": true
+    },
+    {
+      "id": "taopian_cjapi",
+      "name": "淘片资源(cjapi)",
+      "api": "https://taopianapi.com/cjapi/mc/vod/json.html",
+      "priority": 204,
       "enabled": true
     }
   ]
