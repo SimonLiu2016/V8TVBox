@@ -164,6 +164,8 @@ class PlayerController implements PlaybackControls {
 
   Stream<bool> get completedStream => player.stream.completed;
 
+  Stream<String> get errorStream => player.stream.error;
+
   @override
   Future<void> togglePlay() => player.playOrPause();
 

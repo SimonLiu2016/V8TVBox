@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/models.dart';
+import '../../services/config_service.dart';
 import '../../services/playback.dart';
 import '../../services/player_window_service.dart';
 import '../../state/playback_store.dart';
@@ -98,6 +100,36 @@ class PlayerPageState extends State<PlayerPage> {
   bool _playingLocal = false;
   bool _shuttingDown = false;
   int _playGeneration = 0;
+  int _playStartMs = 0;
+  bool _firstFrameRecorded = false;
+  bool _playFailureRecorded = false;
+  int _lastBufferRecordMs = 0;
+
+  String get _telemetrySourceId => _currentSource.sourceId.isNotEmpty
+      ? _currentSource.sourceId
+      : (widget.src?.id ?? widget.detail.sourceId);
+
+  Future<void> _recordTelemetry({
+    int? firstFrameMs,
+    bool failed = false,
+    bool buffered = false,
+  }) async {
+    if (_playingLocal) return;
+    final sid = _telemetrySourceId.trim();
+    if (sid.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cfg = ConfigService(prefs);
+      await cfg.updateSourceTelemetry(sid, (prev) {
+        if (firstFrameMs != null) return prev.recordSuccess(firstFrameMs);
+        if (failed) return prev.recordFailure();
+        if (buffered) return prev.recordBuffer();
+        return prev;
+      });
+    } catch (_) {
+      // 遥测写入失败不影响正常观影
+    }
+  }
 
   List<PlaySource> get _sources =>
       widget.allSources != null && widget.allSources!.isNotEmpty
@@ -174,8 +206,40 @@ class PlayerPageState extends State<PlayerPage> {
       _pc.positionStream.listen((d) {
         if (!mounted || _shuttingDown) return;
         final pos = d.inMilliseconds / 1000;
+        if (!_playingLocal && !_firstFrameRecorded && d.inMilliseconds > 0) {
+          _firstFrameRecorded = true;
+          final elapsed = _playStartMs > 0
+              ? DateTime.now().millisecondsSinceEpoch - _playStartMs
+              : 0;
+          if (elapsed > 0) {
+            _recordTelemetry(firstFrameMs: elapsed);
+          }
+        }
         setState(() => _position = pos);
         _playbackStore?.update(_progressKey, pos, _duration);
+      }),
+    );
+    _subs.add(
+      _pc.bufferingStream.listen((b) {
+        if (!mounted || _shuttingDown || _playingLocal) return;
+        if (b && _firstFrameRecorded) {
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - _lastBufferRecordMs > 5000) {
+            _lastBufferRecordMs = now;
+            _recordTelemetry(buffered: true);
+          }
+        }
+      }),
+    );
+    _subs.add(
+      _pc.errorStream.listen((err) {
+        if (!mounted || _shuttingDown || _playingLocal) return;
+        if (err.trim().isNotEmpty &&
+            !_firstFrameRecorded &&
+            !_playFailureRecorded) {
+          _playFailureRecorded = true;
+          _recordTelemetry(failed: true);
+        }
       }),
     );
     _subs.add(
@@ -291,9 +355,14 @@ class PlayerPageState extends State<PlayerPage> {
     }
 
     if (mounted) setState(() => _playingLocal = false);
+    _playStartMs = DateTime.now().millisecondsSinceEpoch;
+    _firstFrameRecorded = false;
+    _playFailureRecorded = false;
     final resolved = await _resolver.resolve(_currentEp);
     if (!mounted || _shuttingDown || gen != _playGeneration) return;
     if (!resolved.ok) {
+      _playFailureRecorded = true;
+      _recordTelemetry(failed: true);
       setState(() {
         _loading = false;
         _error = resolved.error;

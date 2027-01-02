@@ -5,9 +5,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/default_sources.dart';
 import '../models/models.dart';
 import 'ai_tagging_service.dart';
+import 'source_rating_service.dart';
 import 'source_sync_service.dart';
 
-/// 源配置持久化：默认源清单 + 用户修改 + 远程订阅地址 + 儿童保护 + AI 打标配置。
+/// 源配置持久化：默认源清单 + 用户修改 + 远程订阅地址 + 儿童保护 + AI 打标配置 + 视频源评分与播放遥测。
 class ConfigService {
   static const _key = 'tvbox.sources.v1';
   static const _searchHistoryKey = 'tvbox.searchHistory.v1';
@@ -17,10 +18,15 @@ class ConfigService {
   static const _childPinKey = 'v8tv.childPin.v1';
   static const _legacyAiTaggingKey = 'v8tv.aiTaggingConfig.v1';
   static const _aiCapabilityKey = 'v8tv.aiCapabilityConfig.v1';
+  static const _sourceManualRatingsKey = 'v8tv.sourceManualRatings.v1';
+  static const _sourceTelemetryKey = 'v8tv.sourcePlaybackTelemetry.v1';
 
   final SharedPreferences _prefs;
 
   ConfigService(this._prefs);
+
+  /// 从磁盘重新加载偏好设置（用于主窗口读取独立播放窗口写入的最新观影遥测）。
+  Future<void> reload() => _prefs.reload();
 
   /// 读取源配置。无用户配置时返回内置默认。
   List<Source> loadSources() {
@@ -152,5 +158,67 @@ class ConfigService {
 
   Future<void> saveProgress(Map<String, double> progress) async {
     await _prefs.setString(_recentPlayKey, jsonEncode(progress));
+  }
+
+  /// 视频源人工评分与置顶标记。
+  Map<String, SourceManualRating> loadSourceManualRatings() {
+    final raw = _prefs.getString(_sourceManualRatingsKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return m.map(
+        (k, v) => MapEntry(
+          k,
+          SourceManualRating.fromJson(v as Map<String, dynamic>),
+        ),
+      );
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveSourceManualRatings(
+    Map<String, SourceManualRating> ratings,
+  ) async {
+    final encoded = ratings.map((k, v) => MapEntry(k, v.toJson()));
+    await _prefs.setString(_sourceManualRatingsKey, jsonEncode(encoded));
+  }
+
+  /// 日常观影自动采集的各源播放速度与稳定性遥测。
+  Map<String, SourcePlaybackTelemetry> loadSourceTelemetry() {
+    final raw = _prefs.getString(_sourceTelemetryKey);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return m.map(
+        (k, v) => MapEntry(
+          k,
+          SourcePlaybackTelemetry.fromJson(v as Map<String, dynamic>),
+        ),
+      );
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveSourceTelemetry(
+    Map<String, SourcePlaybackTelemetry> telemetry,
+  ) async {
+    final encoded = telemetry.map((k, v) => MapEntry(k, v.toJson()));
+    await _prefs.setString(_sourceTelemetryKey, jsonEncode(encoded));
+  }
+
+  /// 记录单次观影遥测（可安全从独立播放窗口调用）。
+  Future<void> updateSourceTelemetry(
+    String sourceId,
+    SourcePlaybackTelemetry Function(SourcePlaybackTelemetry prev) updater,
+  ) async {
+    final sid = sourceId.trim();
+    if (sid.isEmpty) return;
+    await _prefs.reload();
+    final map = loadSourceTelemetry();
+    final prev = map[sid] ?? const SourcePlaybackTelemetry();
+    map[sid] = updater(prev);
+    await saveSourceTelemetry(map);
   }
 }

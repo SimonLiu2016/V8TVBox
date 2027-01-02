@@ -680,6 +680,32 @@ class CatalogDb {
     return rows.map((r) => r['type_name'] as String).toList();
   }
 
+  /// 聚合每个视频源已入库的影片数与高清（4K/蓝光/1080P/HD）影片数，用于视频源自动评分。
+  Future<Map<String, ({int videoCount, int hdCount})>>
+  getPerSourceVideoStats() async {
+    if (!isOpen) return const {};
+    final rows = await _requireDb.rawQuery('''
+      SELECT source_id,
+             COUNT(*) AS cnt,
+             SUM(CASE
+               WHEN LOWER(remarks) LIKE '%4k%'
+                 OR remarks LIKE '%蓝光%'
+                 OR remarks LIKE '%1080%'
+                 OR LOWER(remarks) LIKE '%hd%'
+                 OR remarks LIKE '%高清%'
+               THEN 1 ELSE 0 END) AS hd_cnt
+      FROM videos
+      GROUP BY source_id
+    ''');
+    return {
+      for (final r in rows)
+        (r['source_id'] as String): (
+          videoCount: ((r['cnt'] as num?) ?? 0).toInt(),
+          hdCount: ((r['hd_cnt'] as num?) ?? 0).toInt(),
+        ),
+    };
+  }
+
   /// 查询同一影片（按标准化片名）在本地索引中所有来源源的 `(sourceId, vodId)` 引用，
   /// 用于详情页跨源并发聚合可播线路。
   Future<List<({String sourceId, int vodId})>> findSourceRefsByTitle(

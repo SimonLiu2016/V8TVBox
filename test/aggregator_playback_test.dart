@@ -15,6 +15,7 @@ import 'package:tvbox/services/download_service.dart';
 import 'package:tvbox/services/player_window_service.dart';
 import 'package:tvbox/services/poster_cache_service.dart';
 import 'package:tvbox/services/source_aggregator.dart';
+import 'package:tvbox/services/source_rating_service.dart';
 import 'package:tvbox/services/source_sync_service.dart';
 import 'package:tvbox/state/playback_store.dart';
 
@@ -755,6 +756,79 @@ high/index.m3u8
       );
       expect(parsed.map((p) => p.name).toList(), ['wsym3u8', 'feifan']);
       expect(parsed.first.hasDirectEpisodes, isTrue);
+    });
+
+    test('视频源多维评分融合日常观影真实起播速度，且人工评级优先级最高并受低分禁用保护', () {
+      final fastPlayed = computeSourceScore(
+        sourceId: 'fast',
+        telemetry: const SourcePlaybackTelemetry(
+          avgFirstFrameMs: 900,
+          playSuccessCount: 5,
+          playFailCount: 0,
+        ),
+        stats: const SourceVideoStats(
+          videoCount: 1200,
+          hdCount: 450,
+          totalPages: 500,
+          avgLatencyMs: 280,
+        ),
+      );
+      final slowFailed = computeSourceScore(
+        sourceId: 'slow',
+        telemetry: const SourcePlaybackTelemetry(
+          avgFirstFrameMs: 9500,
+          playSuccessCount: 1,
+          playFailCount: 4,
+          bufferEvents: 8,
+        ),
+        stats: const SourceVideoStats(
+          videoCount: 100,
+          hdCount: 5,
+          totalPages: 20,
+          avgLatencyMs: 3200,
+          failCount: 3,
+        ),
+      );
+      final manualPinned = computeSourceScore(
+        sourceId: 'manual',
+        manual: const SourceManualRating(stars: 5, pinned: true),
+        stats: const SourceVideoStats(videoCount: 10, failCount: 2),
+      );
+
+      expect(fastPlayed.effectiveScore, greaterThan(85));
+      expect(slowFailed.effectiveScore, lessThan(45));
+      expect(manualPinned.effectiveScore, 100);
+
+      final sources = [
+        const Source(id: 'slow', name: '慢源', api: 'https://slow', priority: 1),
+        const Source(id: 'fast', name: '快源', api: 'https://fast', priority: 2),
+        const Source(
+          id: 'manual',
+          name: '人工源',
+          api: 'https://manual',
+          priority: 3,
+        ),
+      ];
+      final scoreMap = {
+        'fast': fastPlayed,
+        'slow': slowFailed,
+        'manual': manualPinned,
+      };
+
+      final sorted = List<Source>.from(sources)
+        ..sort(
+          (a, b) =>
+              compareSourcesByMode(a, b, scoreMap, SourceSortMode.composite),
+        );
+      expect(sorted.map((s) => s.id).toList(), ['manual', 'fast', 'slow']);
+
+      // 低于 60 分批量禁用：只命中 slow，不会误伤人工置顶/评过分的源
+      final toDisable = findLowScoreSources(
+        sources: sources,
+        scores: scoreMap,
+        threshold: 60,
+      );
+      expect(toDisable.map((s) => s.id).toList(), ['slow']);
     });
   });
 }

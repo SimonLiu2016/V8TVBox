@@ -527,7 +527,14 @@ class PlaySource {
   final String name; // 线路名（feifan / ffm3u8 / zuidam3u8 ...）
   final List<Episode> episodes;
 
-  const PlaySource({required this.name, required this.episodes});
+  /// 该线路所属的视频源 ID（跨源聚合时用于精确归因播放速度遥测）。
+  final String sourceId;
+
+  const PlaySource({
+    required this.name,
+    required this.episodes,
+    this.sourceId = '',
+  });
 
   bool get hasContent => episodes.isNotEmpty;
 

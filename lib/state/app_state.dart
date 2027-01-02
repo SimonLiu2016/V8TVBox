@@ -13,6 +13,7 @@ import '../services/config_service.dart';
 import '../services/download_service.dart';
 import '../services/poster_cache_service.dart';
 import '../services/source_aggregator.dart';
+import '../services/source_rating_service.dart';
 import '../services/source_sync_service.dart';
 
 /// 全局应用状态：源配置、本地 SQLite 索引、后台异步采集、收藏/追剧/隐藏、离线下载与流式检索。
@@ -47,6 +48,16 @@ class AppState extends ChangeNotifier {
   String get localSourcesPath => _localSourcesPath;
   bool _syncingSources = false;
   bool get syncingSources => _syncingSources;
+
+  // 视频源多维评分与测速状态
+  Map<String, SourceScore> _sourceScores = {};
+  Map<String, SourceScore> get sourceScores => _sourceScores;
+  SourceScore scoreOf(String sourceId) =>
+      _sourceScores[sourceId] ?? computeSourceScore(sourceId: sourceId);
+  bool _benchmarkingSources = false;
+  bool get benchmarkingSources => _benchmarkingSources;
+  String _benchmarkProgressText = '';
+  String get benchmarkProgressText => _benchmarkProgressText;
 
   // 首页状态（按大类预分片，彻底突破 30 条上限）
   List<VideoItem> _homeItems = [];
@@ -154,6 +165,7 @@ class AppState extends ChangeNotifier {
     await aiTagging.refreshStats();
 
     await _reloadUserLists();
+    await refreshSourceScores(reloadPrefs: false);
     // 立即加载本地已缓存首页（秒开），若为空再走流式首屏
     await loadHome();
     // 启动 2 秒后空闲后台异步采集
@@ -662,7 +674,7 @@ class AppState extends ChangeNotifier {
     });
     final primary = valid.first.detail;
 
-    // 合并所有源的可播线路（多源时附带源名称前缀，并按首集 URL 去重、直链置顶）
+    // 合并所有源的可播线路（多源时附带源名称前缀，并按首集 URL 去重、直链置顶、保留 sourceId 供播放遥测归因）
     final multiSource = valid.where((v) => v.lines.isNotEmpty).length > 1;
     final seenFirstUrls = <String>{};
     final mergedLines = <PlaySource>[];
@@ -673,13 +685,190 @@ class AppState extends ChangeNotifier {
         final displayName = multiSource
             ? '${v.source.name} · ${line.name}'
             : line.name;
-        mergedLines.add(PlaySource(name: displayName, episodes: line.episodes));
+        mergedLines.add(
+          PlaySource(
+            name: displayName,
+            episodes: line.episodes,
+            sourceId: v.source.id,
+          ),
+        );
       }
     }
 
     final directLines = mergedLines.where((l) => l.hasDirectEpisodes).toList();
     final otherLines = mergedLines.where((l) => !l.hasDirectEpisodes).toList();
     return primary.copyWith(playSources: [...directLines, ...otherLines]);
+  }
+
+  // ---------- 视频源多维评分、测速与低分治理 ----------
+
+  /// 刷新全量视频源评分（会先 reload 偏好设置，实时同步独立播放窗口记录的观影速度遥测）。
+  Future<void> refreshSourceScores({bool reloadPrefs = true}) async {
+    if (reloadPrefs) {
+      try {
+        await config.reload();
+      } catch (_) {}
+    }
+    final manualMap = config.loadSourceManualRatings();
+    final telemetryMap = config.loadSourceTelemetry();
+    final videoStats = catalogDb.isOpen
+        ? await catalogDb.getPerSourceVideoStats()
+        : const <String, ({int videoCount, int hdCount})>{};
+    final syncStates = catalogDb.isOpen
+        ? await catalogDb.getAllSyncStates()
+        : const <String, SourceSyncState>{};
+
+    final next = <String, SourceScore>{};
+    for (final s in _sources) {
+      final vs = videoStats[s.id];
+      final ss = syncStates[s.id];
+      next[s.id] = computeSourceScore(
+        sourceId: s.id,
+        manual: manualMap[s.id] ?? const SourceManualRating(),
+        telemetry: telemetryMap[s.id] ?? const SourcePlaybackTelemetry(),
+        stats: SourceVideoStats(
+          videoCount: vs?.videoCount ?? 0,
+          hdCount: vs?.hdCount ?? 0,
+          totalPages: ss?.totalPages ?? 0,
+          avgLatencyMs: ss?.avgLatencyMs ?? 0,
+          failCount: ss?.failCount ?? 0,
+        ),
+      );
+    }
+    _sourceScores = next;
+    notifyListeners();
+  }
+
+  /// 设置或清除某视频源的人工星级（0–5）与置顶状态（优先级最高）。
+  Future<void> setSourceManualRating(
+    String sourceId, {
+    int? stars,
+    bool? pinned,
+  }) async {
+    final map = config.loadSourceManualRatings();
+    final prev = map[sourceId] ?? const SourceManualRating();
+    final updated = prev.copyWith(stars: stars, pinned: pinned);
+    if (!updated.isManual) {
+      map.remove(sourceId);
+    } else {
+      map[sourceId] = updated;
+    }
+    await config.saveSourceManualRatings(map);
+    await refreshSourceScores(reloadPrefs: false);
+  }
+
+  /// 批量禁用低分源（自动跳过人工评过分/置顶的源），返回本次禁用数量。
+  Future<int> disableLowScoreSources({
+    required double threshold,
+    bool onlyFailing = false,
+  }) async {
+    await refreshSourceScores();
+    final targets = findLowScoreSources(
+      sources: _sources,
+      scores: _sourceScores,
+      threshold: threshold,
+      onlyFailing: onlyFailing,
+    );
+    if (targets.isEmpty) return 0;
+    final targetIds = targets.map((s) => s.id).toSet();
+    final next = _sources
+        .map((s) => targetIds.contains(s.id) ? s.copyWith(enabled: false) : s)
+        .toList();
+    await saveSources(next);
+    await refreshSourceScores(reloadPrefs: false);
+    return targetIds.length;
+  }
+
+  /// 按当前综合评分（人工置顶/高分优先）同步重写视频源优先级，让播放选线与去重直接受益。
+  Future<void> applyScoresToPriority() async {
+    await refreshSourceScores();
+    final sorted = List<Source>.from(_sources)
+      ..sort(
+        (a, b) => compareSourcesByMode(
+          a,
+          b,
+          _sourceScores,
+          SourceSortMode.composite,
+        ),
+      );
+    final reindexed = [
+      for (var i = 0; i < sorted.length; i++) sorted[i].copyWith(priority: i),
+    ];
+    await saveSources(reindexed);
+    await refreshSourceScores(reloadPrefs: false);
+  }
+
+  /// 并发探测全部视频源接口速度与可用性，实时更新本地 `source_sync_state` 与综合评分。
+  Future<void> benchmarkAllSources() async {
+    if (_benchmarkingSources || _sources.isEmpty) return;
+    _benchmarkingSources = true;
+    final total = _sources.length;
+    var done = 0;
+    _benchmarkProgressText = '测速中 0 / $total…';
+    notifyListeners();
+
+    try {
+      final existingStates = catalogDb.isOpen
+          ? await catalogDb.getAllSyncStates()
+          : const <String, SourceSyncState>{};
+      final queue = List<Source>.from(_sources);
+
+      Future<void> worker() async {
+        while (queue.isNotEmpty) {
+          final s = queue.removeAt(0);
+          final prev = existingStates[s.id];
+          final sw = Stopwatch()..start();
+          try {
+            final res = await client.getList(s, page: 1);
+            sw.stop();
+            final latency = sw.elapsedMilliseconds;
+            final nextAvg = (prev != null && prev.avgLatencyMs > 0)
+                ? ((prev.avgLatencyMs + latency) ~/ 2)
+                : latency;
+            if (catalogDb.isOpen) {
+              await catalogDb.upsertSyncState(
+                SourceSyncState(
+                  sourceId: s.id,
+                  lastPage: prev?.lastPage ?? 1,
+                  totalPages: res.pageCount > 0
+                      ? res.pageCount
+                      : (prev?.totalPages ?? 0),
+                  lastSyncAt: DateTime.now().millisecondsSinceEpoch,
+                  avgLatencyMs: nextAvg,
+                  failCount: 0,
+                ),
+              );
+            }
+          } catch (_) {
+            sw.stop();
+            if (catalogDb.isOpen) {
+              await catalogDb.upsertSyncState(
+                SourceSyncState(
+                  sourceId: s.id,
+                  lastPage: prev?.lastPage ?? 0,
+                  totalPages: prev?.totalPages ?? 0,
+                  lastSyncAt: DateTime.now().millisecondsSinceEpoch,
+                  avgLatencyMs: prev?.avgLatencyMs ?? 0,
+                  failCount: (prev?.failCount ?? 0) + 1,
+                ),
+              );
+            }
+          }
+          done++;
+          _benchmarkProgressText = '测速中 $done / $total…';
+          if (done % 4 == 0 || done == total) {
+            await refreshSourceScores(reloadPrefs: false);
+          }
+        }
+      }
+
+      await Future.wait(List.generate(8, (_) => worker()));
+      await refreshSourceScores(reloadPrefs: false);
+    } finally {
+      _benchmarkingSources = false;
+      _benchmarkProgressText = '';
+      notifyListeners();
+    }
   }
 
   // ---------- 儿童保护与 AI 打标 ----------

@@ -66,6 +66,7 @@ class PlayerLaunchPayload {
         .map(
           (s) => {
             'name': s.name,
+            'sourceId': s.sourceId,
             'episodes': s.episodes
                 .map((e) => {'name': e.name, 'url': e.url})
                 .toList(),
@@ -89,7 +90,11 @@ class PlayerLaunchPayload {
           url: em['url'] as String? ?? '',
         );
       }).toList();
-      return PlaySource(name: sm['name'] as String? ?? '', episodes: eps);
+      return PlaySource(
+        name: sm['name'] as String? ?? '',
+        episodes: eps,
+        sourceId: sm['sourceId'] as String? ?? '',
+      );
     }).toList();
 
     final detail = VideoDetail(
