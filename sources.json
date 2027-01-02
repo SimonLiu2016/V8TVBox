@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-02 14:04",
+  "updatedAt": "2027-01-02 15:04",
   "description": "V8视听外置视频源清单（可直接编辑本文件或推送到 GitHub 供客户端免编译热更新）",
   "sources": [
     {
@@ -1381,6 +1381,20 @@
       "name": "zuidazy.co",
       "api": "https://zuidazy.co/api.php/provide/vod",
       "priority": 198,
+      "enabled": true
+    },
+    {
+      "id": "hong.hgyx.vip",
+      "name": "红果资源(hgyx)",
+      "api": "https://hong.hgyx.vip/api.php/provide/vod",
+      "priority": 199,
+      "enabled": true
+    },
+    {
+      "id": "www.ffzy.tv_ffm3u8",
+      "name": "非凡资源(ffm3u8线路)",
+      "api": "http://www.ffzy.tv/api.php/provide/vod/form/ffm3u8",
+      "priority": 200,
       "enabled": true
     }
   ]
